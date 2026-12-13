@@ -1,0 +1,203 @@
+/*
+ * The comparison: the bar, the two sides next to each other, each scrolling on its own,
+ * and one composer under both. Classic on the left, code mode on the right.
+ */
+:host {
+  --gutter: var(--space-6);
+  --inset: var(--gutter);
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 65% 55% at 100% 0%, var(--color-glow), transparent 70%), var(--color-bg);
+}
+
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--bar);
+  margin-inline: var(--gutter);
+}
+.bar .back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+  margin-left: calc(-1 * var(--space-2));
+}
+.bar h1 {
+  margin: 0;
+  color: var(--color-accent-text);
+}
+.bar app-mode-toggle {
+  margin-left: auto;
+}
+.bar .divider {
+  width: var(--stroke);
+  height: var(--space-4);
+  background: var(--color-rule);
+}
+.bar app-theme-toggle {
+  margin-right: calc(-1 * var(--space-2));
+}
+
+/* The two sides, of equal width, a hairline between them. */
+.lanes {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-height: 0;
+  margin-inline: var(--gutter);
+  border-top: 1px solid var(--color-rule);
+}
+.lane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.lane + .lane {
+  border-left: 1px solid var(--color-rule);
+}
+
+/* Which side is which, and what it spent so far. */
+.head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap; /* the totals go under the name when the side is narrow */
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--color-rule);
+}
+.head .name {
+  flex: 1 1 12rem;
+}
+.head h2 {
+  margin: 0;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: var(--text-entry);
+  font-weight: 400;
+  line-height: 1.2;
+}
+/* The mark of each side: the same orange as the page for code mode, the ink for classic. */
+.head h2::before {
+  content: '';
+  display: inline-block;
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: var(--space-2);
+  border-radius: var(--radius-full);
+  vertical-align: 0.1em;
+}
+.classic .head h2::before {
+  background: var(--color-ink);
+}
+.code .head h2::before {
+  background: var(--color-accent);
+}
+.head p {
+  margin: var(--space-1) 0 0;
+  color: var(--color-ink-soft);
+  font-size: var(--text-small);
+}
+.head .running {
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+
+.total {
+  display: flex;
+  gap: var(--space-5);
+  margin: 0;
+  text-align: right;
+}
+.total dt,
+.metrics dt {
+  font: var(--type-label);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  color: var(--color-ink-soft);
+}
+.total dd {
+  margin: var(--space-1) 0 0;
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* What this side spent less than the other. */
+.saving {
+  display: block;
+  font: var(--type-label);
+  letter-spacing: var(--tracking-caps);
+  color: var(--color-good);
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  padding-inline: var(--space-5);
+}
+
+.empty {
+  margin: var(--space-6) 0 0;
+  color: var(--color-ink-soft);
+}
+
+/* What the reply cost, under it. */
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+.metrics dd {
+  margin: var(--space-1) 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.metrics small {
+  display: block;
+  color: var(--color-ink-soft);
+  font-size: var(--text-label);
+}
+
+.composer {
+  padding-top: var(--space-3);
+}
+
+/* Narrow screens: one side at a time, swiped from one to the other. */
+@media (max-width: 48rem) {
+  :host {
+    --gutter: var(--space-4);
+  }
+  .bar .back span,
+  .bar h1 {
+    display: none;
+  }
+  .lanes {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 100%;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+  }
+  .lane {
+    scroll-snap-align: start;
+  }
+  .head {
+    padding-inline: var(--space-3);
+  }
+  .scroll {
+    padding-inline: var(--space-3);
+  }
+}

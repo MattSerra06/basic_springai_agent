@@ -53,6 +53,7 @@ function recorder(): RunHandlers & { calls: unknown[][] } {
     script: (script) => calls.push(['script', script]),
     scriptResult: (id, output, logs, failed) =>
       calls.push(['scriptResult', id, output, logs, failed]),
+    usage: (usage) => calls.push(['usage', usage]),
     done: (interrupted) => calls.push(['done', interrupted]),
     failed: (message) => calls.push(['failed', message]),
     lost: () => calls.push(['lost']),
@@ -191,6 +192,38 @@ describe('ChatService', () => {
       ['tool', { id: '1', name: 'linkup_search', activity: '', input: '{}', script: 's1' }],
       ['scriptResult', 's1', '1', ['ok'], false],
       ['scriptResult', 's2', 'SYNTAX_ERROR : oops', [], true],
+    ]);
+  });
+
+  it('reports the tokens a run cost before it ends', () => {
+    const handlers = recorder();
+    service.watch('r1', handlers);
+    const source = FakeEventSource.last;
+
+    source.receive(
+      {
+        modelCalls: 2,
+        inputTokens: 2000,
+        cachedTokens: 1200,
+        outputTokens: 100,
+        reasoningTokens: 40,
+      },
+      'usage',
+    );
+    source.receive({ interrupted: false }, 'done');
+
+    expect(handlers.calls).toEqual([
+      [
+        'usage',
+        {
+          modelCalls: 2,
+          inputTokens: 2000,
+          cachedTokens: 1200,
+          outputTokens: 100,
+          reasoningTokens: 40,
+        },
+      ],
+      ['done', false],
     ]);
   });
 

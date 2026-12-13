@@ -118,6 +118,8 @@ public class ChatService {
         // In code mode, the program that is running: the calls it makes are shown under it
         AtomicReference<String> script = new AtomicReference<>();
         AtomicInteger scripts = new AtomicInteger();
+        // The tokens of every call to the model, told to the run at its end
+        UsageMeter meter = new UsageMeter();
         AgentTools.Listener toolListener = new AgentTools.Listener() {
 
             @Override
@@ -173,6 +175,7 @@ public class ChatService {
                 request = request.advisors(codeModeAdvisors.advisor(scriptListener));
             }
             return request
+                    .advisors(meter)
                     .advisors(SessionAdvisors.session(sessionId))
                     .advisors(InterruptAdvisor.builder().interruptSignal(turn::isInterrupted).build())
                     .stream()
@@ -183,14 +186,16 @@ public class ChatService {
                     .onErrorResume(TurnInterruptedException.class, interruptedBetweenRounds -> Flux.empty());
         });
 
-        Mono<ChatEvent> done = Mono.<ChatEvent>fromSupplier(() -> {
+        Flux<ChatEvent> done = Mono.fromSupplier(() -> {
             // A stop that arrives once the model has finished cut nothing
             boolean cutShort = turn.wasCutShort();
             if (cutShort) {
                 storeInterruptedReply(sessionId, turn);
             }
-            return new ChatEvent.Done(cutShort);
-        }).subscribeOn(Schedulers.boundedElastic());
+            ChatEvent.Usage usage = meter.usage();
+            return (usage.modelCalls() > 0) ? List.of(usage, new ChatEvent.Done(cutShort))
+                    : List.<ChatEvent>of(new ChatEvent.Done(cutShort));
+        }).subscribeOn(Schedulers.boundedElastic()).flatMapIterable(events -> events);
 
         return Flux.concat(reply, done)
                 .onErrorResume(error -> {

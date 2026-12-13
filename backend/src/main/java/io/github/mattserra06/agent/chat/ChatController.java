@@ -76,6 +76,9 @@ public class ChatController {
      * program the model starts;</li>
      * <li>{@code event:script-result} — {@code {"id":"s1","output":"...","logs":[],"failed":false}},
      * what it returned, or why it stopped, and what it wrote to the console;</li>
+     * <li>{@code event:usage} — {@code {"modelCalls":2,"inputTokens":0,"cachedTokens":0,"outputTokens":0,"reasoningTokens":0}},
+     * the tokens of all the calls to the model, as the provider counted them; just
+     * before {@code done}, when the model was called;</li>
      * <li>{@code event:done} — {@code {"interrupted":false}}, last;</li>
      * <li>{@code event:failed} — {@code {"message":"..."}}, last, instead of
      * {@code done} when the run failed.</li>
@@ -122,6 +125,7 @@ public class ChatController {
                     .data(Map.of("id", result.id(), "output", result.output(), "logs", result.logs(), "failed",
                             result.failed()))
                     .build();
+            case ChatEvent.Usage usage -> sse.event("usage").data(usage).build();
             case ChatEvent.Done done -> sse.event("done").data(Map.of("interrupted", done.interrupted())).build();
             case ChatEvent.Failed failed -> sse.event("failed").data(Map.of("message", failed.message())).build();
         };

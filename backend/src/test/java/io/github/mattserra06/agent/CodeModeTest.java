@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.function.Function;
 
+import com.openai.models.responses.ResponseUsage;
 import io.github.mattserra06.agent.chat.ChatEvent;
 import io.github.mattserra06.agent.chat.ChatService;
 import io.github.mattserra06.agent.chat.RunEvent;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
@@ -150,6 +152,31 @@ class CodeModeTest {
                 });
         assertThat(events).filteredOn(ChatEvent.ToolCall.class::isInstance).isEmpty();
         assertThat(events).last().isEqualTo(new ChatEvent.Done(false));
+    }
+
+    @Test
+    void theTokensOfEveryCallToTheModelAreAddedUpBeforeTheEnd() {
+        model.countsEachCallAs(new DefaultUsage(1000, 50, 1050, ResponseUsage.builder()
+                .inputTokens(1000)
+                .inputTokensDetails(ResponseUsage.InputTokensDetails.builder().cachedTokens(600).cacheWriteTokens(0).build())
+                .outputTokens(50)
+                .outputTokensDetails(ResponseUsage.OutputTokensDetails.builder().reasoningTokens(20).build())
+                .totalTokens(1050)
+                .build(), 600L, null));
+        model.repliesWith(runsThenAnswers("return 1 + 1;", "Deux."));
+
+        List<ChatEvent> events = converse("1 + 1 ?", ToolMode.CODE);
+
+        // Two calls: the one that writes the program, the one that answers with its result
+        assertThat(events.subList(events.size() - 2, events.size())).containsExactly(
+                new ChatEvent.Usage(2, 2000, 1200, 100, 40), new ChatEvent.Done(false));
+    }
+
+    @Test
+    void aRunWhoseModelSaysNothingOfItsTokensTellsNone() {
+        List<ChatEvent> events = converse("Bonjour", ToolMode.CLASSIC);
+
+        assertThat(events).noneMatch(ChatEvent.Usage.class::isInstance);
     }
 
     /** A model that writes a program, then, given what it returned, answers. */

@@ -39,7 +39,8 @@ Monorepo d'un agent conversationnel en streaming :
   suggestions de suite. Voir « Interface générée ».
 - **Code mode** ([spring-ai-code-mode](https://github.com/MattSerra06/spring-ai-code-mode)) :
   un toggle discret en haut à droite, « Classique / Code », choisit pour chaque message
-  comment le modèle appelle ses outils. Voir « Code mode ».
+  comment le modèle appelle ses outils, et « Comparer » pose chaque message aux deux à la
+  fois, côte à côte, avec le temps et les tokens exacts de chacun. Voir « Code mode ».
 
 ## Prérequis
 
@@ -296,6 +297,23 @@ outils permettent, avec des limites de temps, d'instructions et d'appels par pro
 Sur un JDK standard, sans la bibliothèque d'isolation de GraalJS, la mémoire d'un
 programme n'est pas limitée (le log de démarrage du premier run le signale).
 
+### Comparer les deux modes
+
+« Comparer », troisième choix du toggle, ouvre `/comparer`. Chaque message y part dans
+les deux modes à la fois, avec le même modèle et le même effort : classique à gauche,
+code à droite, chacun dans sa propre conversation (elles apparaissent toutes les deux dans
+la liste). Sous chaque réponse, son détail (appels d'outils ou scripts et requêtes) puis
+ce qu'elle a coûté : durée, appels au modèle, appels d'outils, et tokens en entrée (dont
+en cache), en sortie (dont de raisonnement) et au total. L'en-tête de chaque côté
+additionne ses réponses, et marque celui qui a dépensé le moins de tokens ou de temps
+(« −37 % de tokens »).
+
+Les tokens sont ceux qu'OpenAI renvoie, pas une estimation : `UsageMeter`, le dernier
+advisor avant le modèle, se trouve dans la boucle d'outils et voit donc chaque appel au
+modèle d'un run ; il additionne l'usage que porte le dernier morceau de chacun. Le
+résumé d'une conversation trop longue (compaction) est un appel à part, qui n'est pas
+compté. Les tokens ne sont pas enregistrés : une réponse rouverte plus tard ne les a plus.
+
 ## Serveurs MCP
 
 Les serveurs MCP se déclarent dans `application.yaml`, sous `spring.ai.mcp.client`
@@ -428,7 +446,10 @@ data:{"interrupted":false}
 Entre les deux : `event:thinking` (résumé du raisonnement), `event:tool` et
 `event:tool-result` (un appel d'outil et sa réponse ; en code mode, `"script"` nomme le
 programme qui l'a fait), `event:script` et `event:script-result` (en code mode, un
-programme du modèle, puis ce qu'il a renvoyé, sa console, et s'il a échoué).
+programme du modèle, puis ce qu'il a renvoyé, sa console, et s'il a échoué). Juste avant
+`done`, `event:usage` donne les tokens du run tels qu'OpenAI les a comptés, additionnés
+sur tous ses appels au modèle : `{"modelCalls":5,"inputTokens":90346,"cachedTokens":33406,"outputTokens":747,"reasoningTokens":0}`
+(absent si le modèle n'a pas été appelé).
 
 Un run qui échoue se termine par un `event:failed` avec `{"message": "..."}` à la place
 de `done`. Le flux se ferme après le dernier événement : le client doit alors fermer son

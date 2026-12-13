@@ -7,6 +7,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.function.Function;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -31,6 +33,8 @@ public class StubChatModel implements ChatModel {
 
     private volatile Duration summaryDuration;
 
+    private volatile Usage usage;
+
     private volatile CountDownLatch summaryGate;
 
     public StubChatModel() {
@@ -41,6 +45,7 @@ public class StubChatModel implements ChatModel {
         prompts.clear();
         summaryPrompts.clear();
         summaryDuration = Duration.ZERO;
+        usage = null;
         releaseSummaries();
         repliesWith("OK");
     }
@@ -99,9 +104,24 @@ public class StubChatModel implements ChatModel {
         return new ChatResponse(List.of(new Generation(new AssistantMessage("SUMMARY " + summaryPrompts.size()))));
     }
 
+    /**
+     * Every streamed call ends with a chunk that carries this usage, as the provider's
+     * last chunk does; none when null.
+     */
+    public void countsEachCallAs(Usage usage) {
+        this.usage = usage;
+    }
+
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
         prompts.add(prompt);
-        return script.apply(prompt).map(message -> new ChatResponse(List.of(new Generation(message))));
+        Flux<ChatResponse> chunks = script.apply(prompt)
+                .map(message -> new ChatResponse(List.of(new Generation(message))));
+        Usage counted = usage;
+        if (counted == null) {
+            return chunks;
+        }
+        return chunks.concatWithValues(new ChatResponse(List.of(new Generation(new AssistantMessage(""))),
+                ChatResponseMetadata.builder().usage(counted).build()));
     }
 }

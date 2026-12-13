@@ -80,6 +80,22 @@ export interface ScriptRun {
   code: string;
 }
 
+/**
+ * The tokens a run cost, as the provider counted them, over all its calls to the model
+ * (one per round of the tool loop).
+ */
+export interface Usage {
+  modelCalls: number;
+  /** What the model read, cached tokens included. */
+  inputTokens: number;
+  /** Of the input tokens, those the provider had in its cache. */
+  cachedTokens: number;
+  /** What the model wrote, reasoning included. */
+  outputTokens: number;
+  /** Of the output tokens, those spent reasoning. */
+  reasoningTokens: number;
+}
+
 /** What following a run reports. Exactly one of done, failed and lost ends it. */
 export interface RunHandlers {
   text(text: string): void;
@@ -93,6 +109,8 @@ export interface RunHandlers {
   script(script: ScriptRun): void;
   /** A program the model started is over: what it returned, or why it stopped. */
   scriptResult(id: string, output: string, logs: string[], failed: boolean): void;
+  /** What the run cost, just before done; not sent when the model was not called. */
+  usage?(usage: Usage): void;
   done(interrupted: boolean): void;
   failed(message: string): void;
   /** The event stream is gone for good, e.g. the backend no longer knows the run. */
@@ -199,6 +217,17 @@ export class ChatService {
         Array.isArray(result.logs) ? result.logs.map(String) : [],
         result.failed === true,
       );
+    });
+    source.addEventListener('usage', (event) => {
+      const usage = JSON.parse((event as MessageEvent).data);
+      const count = (value: unknown) => (typeof value === 'number' ? value : 0);
+      handlers.usage?.({
+        modelCalls: count(usage.modelCalls),
+        inputTokens: count(usage.inputTokens),
+        cachedTokens: count(usage.cachedTokens),
+        outputTokens: count(usage.outputTokens),
+        reasoningTokens: count(usage.reasoningTokens),
+      });
     });
     source.addEventListener('done', (event) => {
       const interrupted = JSON.parse((event as MessageEvent).data).interrupted === true;

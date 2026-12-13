@@ -19,6 +19,11 @@ function conversation(segments: UrlSegment[]): UrlMatchResult | null {
 export const routes: Routes = [
   { matcher: conversation, component: Chat },
   {
+    // Every message answered in classic and in code mode at once, side by side.
+    path: 'comparer',
+    loadComponent: () => import('./compare/compare').then((page) => page.ComparePage),
+  },
+  {
     // What the agent can draw in a reply; loaded only when it is asked for.
     path: 'catalogue',
     loadComponent: () => import('./catalogue/catalogue-page').then((page) => page.CataloguePage),

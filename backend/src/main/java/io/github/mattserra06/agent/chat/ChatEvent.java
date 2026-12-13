@@ -6,7 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * What a run produces, in order: Text, Thinking, ToolCall and ToolResult (and in code
- * mode Script and ScriptResult) as they come, then Done or Failed. Text is the reply; the others say what the model is doing while
+ * mode Script and ScriptResult) as they come, then Usage and Done, or Failed. Text is the reply; the others say what the model is doing while
  * the reply is not there yet, and are not part of it.
  */
 public sealed interface ChatEvent {
@@ -62,6 +62,19 @@ public sealed interface ChatEvent {
      * @param failed the tool threw: the model was told so, and the run goes on
      */
     record ToolResult(String id, String output, boolean failed) implements ChatEvent {
+    }
+
+    /**
+     * The tokens the run cost, as the provider counted them, over all its calls to the
+     * model (one per round of the tool loop). Sent once, just before {@link Done}.
+     * @param modelCalls how many times the model was called
+     * @param inputTokens what the model read, prompts and tool results, cached ones included
+     * @param cachedTokens of the input tokens, those the provider had in its cache
+     * @param outputTokens what the model wrote, its reasoning included
+     * @param reasoningTokens of the output tokens, those spent reasoning
+     */
+    record Usage(int modelCalls, long inputTokens, long cachedTokens, long outputTokens, long reasoningTokens)
+            implements ChatEvent {
     }
 
     /** The run is over; {@code interrupted} when a stop ended it. */

@@ -1,0 +1,163 @@
+<header class="bar">
+  <a class="btn btn-ghost btn-sm back" routerLink="/">
+    <svg class="icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+      <path d="M15.5 10H4.5M9.5 4.75 4.25 10l5.25 5.25" />
+    </svg>
+    Conversations
+  </a>
+  <h1 class="kicker">Comparaison</h1>
+  <app-mode-toggle [comparing]="true" />
+  <span class="divider" aria-hidden="true"></span>
+  <app-theme-toggle />
+</header>
+
+<div class="lanes">
+  @for (lane of lanes; track lane.mode; let index = $index) {
+    @let side = sides[lane.mode];
+    @let head = heads()[index];
+    <section class="lane" [class]="lane.mode" [attr.aria-label]="side.title">
+      <header class="head">
+        <div class="name">
+          <h2>{{ side.title }}</h2>
+          <p>{{ side.hint }}</p>
+        </div>
+        @if (head.totals.replies) {
+          <dl class="total" [attr.aria-label]="'Total ' + side.title">
+            <div>
+              <dt>Tokens</dt>
+              <dd>
+                {{ count(head.totals.tokens) }}
+                @if (head.tokens) {
+                  <span class="saving">{{ head.tokens }}</span>
+                }
+              </dd>
+            </div>
+            <div>
+              <dt>Temps</dt>
+              <dd>
+                {{ seconds(head.totals.seconds) }}
+                @if (head.time) {
+                  <span class="saving">{{ head.time }}</span>
+                }
+              </dd>
+            </div>
+          </dl>
+        } @else if (lane.streaming()) {
+          <span class="kicker running">En cours…</span>
+        }
+      </header>
+
+      <div #scroller class="scroll" (scroll)="onScroll(index, $event)">
+        <main class="thread" aria-live="polite">
+          @for (message of lane.messages(); track $index) {
+            @let live = lane.streaming() && $last;
+            <article
+              class="message"
+              [class]="message.role"
+              [class.error]="message.error"
+              [class.live]="live"
+            >
+              <span class="who kicker">{{ message.role === 'user' ? 'Vous' : 'Agent' }}</span>
+              @if (message.role === 'assistant' && !message.error) {
+                <app-activity
+                  [activity]="message.activity"
+                  [live]="live"
+                  [started]="!!message.content"
+                />
+              }
+              @if (message.role === 'assistant' && !message.error && message.content) {
+                @let reply = message.content | replyParts: live;
+                @if (reply.prose) {
+                  <p>{{ reply.prose }}</p>
+                }
+                @if (reply.program) {
+                  @defer (on immediate) {
+                    <app-generated-ui
+                      [program]="reply.program"
+                      [streaming]="live"
+                      [busy]="streaming()"
+                      (send)="sendText($event)"
+                    />
+                  } @placeholder {
+                    <p class="waiting" aria-label="Réponse en cours">
+                      <span class="loader"></span>
+                    </p>
+                  }
+                }
+              } @else if (message.content) {
+                <p>{{ message.content }}</p>
+              }
+              @if (message.interrupted) {
+                <p class="note">Réponse interrompue.</p>
+              }
+              @if (message.role === 'assistant' && !live) {
+                <dl class="metrics">
+                  @for (metric of metrics(message); track metric.label) {
+                    <div>
+                      <dt>{{ metric.label }}</dt>
+                      <dd>
+                        {{ metric.value }}
+                        @if (metric.detail) {
+                          <small>{{ metric.detail }}</small>
+                        }
+                      </dd>
+                    </div>
+                  }
+                </dl>
+              }
+            </article>
+          } @empty {
+            <p class="empty">{{ side.hint }} Sa réponse et ce qu’elle a coûté s’afficheront ici.</p>
+          }
+        </main>
+      </div>
+    </section>
+  }
+</div>
+
+<form class="composer" [class.blank]="blank()" (submit)="$event.preventDefault(); send()">
+  <div class="field">
+    <textarea
+      rows="1"
+      placeholder="Une question, posée aux deux modes à la fois…"
+      aria-label="Message"
+      [value]="draft()"
+      (input)="draft.set($any($event.target).value)"
+      (keydown)="onKeydown($event)"
+    ></textarea>
+    <div class="tools">
+      @if (store.options(); as options) {
+        <app-run-settings
+          [options]="options"
+          [model]="store.model()"
+          [reasoningEffort]="store.reasoningEffort()"
+          (modelChange)="store.chooseModel($event)"
+          (reasoningEffortChange)="store.chooseReasoningEffort($event)"
+        />
+      }
+      @if (streaming()) {
+        <button
+          type="button"
+          class="btn btn-ink send stop"
+          aria-label="Arrêter les deux"
+          title="Arrêter les deux"
+          (click)="stop()"
+        >
+          <span aria-hidden="true"></span>
+        </button>
+      } @else {
+        <button
+          type="submit"
+          class="btn btn-primary send"
+          aria-label="Envoyer aux deux"
+          title="Envoyer aux deux"
+          [disabled]="!draft().trim()"
+        >
+          <svg class="icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+            <path d="M10 16V4.5M4.75 9.5 10 4.25l5.25 5.25" />
+          </svg>
+        </button>
+      }
+    </div>
+  </div>
+</form>
