@@ -33,6 +33,9 @@ Monorepo d'un agent conversationnel en streaming :
   source uniquement) : le modèle écrit ses réponses en OpenUI Lang et le chat les dessine
   au fil du streaming : tableaux, graphiques, cartes, liens et sources citées, formulaires,
   suggestions de suite. Voir « Interface générée ».
+- **Code mode** ([spring-ai-code-mode](https://github.com/MattSerra06/spring-ai-code-mode)) :
+  un toggle discret en haut à droite, « Classique / Code », choisit pour chaque message
+  comment le modèle appelle ses outils. Voir « Code mode ».
 
 ## Prérequis
 
@@ -40,6 +43,15 @@ Monorepo d'un agent conversationnel en streaming :
 - Node.js 22+
 - Une clé API OpenAI
 - Facultatif : une clé API Linkup (https://app.linkup.so) pour la recherche web
+- La lib [spring-ai-code-mode](https://github.com/MattSerra06/spring-ai-code-mode),
+  installée dans le dépôt Maven local : elle n'est pas encore publiée sur Maven Central.
+
+```bash
+git clone https://github.com/MattSerra06/spring-ai-code-mode.git
+cd spring-ai-code-mode
+./mvnw install -DskipTests -DskipITs -Djacoco.skip.check=true \
+  -pl spring-ai-code-mode-bom,spring-ai-code-mode,spring-ai-code-mode-graaljs -am
+```
 
 ## Lancer en local
 
@@ -248,8 +260,33 @@ Une erreur de l'API (clé refusée, crédits épuisés, limite de débit, délai
 illisible) ne fait pas échouer le run : elle revient au modèle comme résultat d'outil,
 avec ce qu'il convient de faire (corriger, réessayer, prévenir l'utilisateur).
 
-L'interface n'affiche pas encore les appels d'outil : pendant une recherche, le flux du
-run ne porte que les lignes de keep-alive.
+Chaque appel d'outil est montré au fil du run : la ligne au-dessus de la réponse dit ce
+que fait l'agent, et se déplie sur le détail (entrée et sortie de chaque appel).
+
+## Code mode
+
+Le toggle « Classique / Code », en haut à droite, choisit comment le modèle appelle ses
+outils au message suivant. Le choix est gardé dans le navigateur.
+
+- **Classique** : le modèle appelle les outils un par un, chaque appel est un aller-retour
+  avec lui. Le détail sous la réponse montre chaque appel, ce qu'il était censé faire,
+  son entrée et sa sortie.
+- **Code** : le modèle ne reçoit qu'un outil, `execute_code`, dont la description déclare
+  les autres comme des fonctions TypeScript. Il écrit un programme JavaScript qui les
+  appelle (`await tools.linkup_search({...})`, `Promise.all` pour en lancer plusieurs à
+  la fois), le backend l'exécute dans un bac à sable GraalJS, et seul ce que le programme
+  renvoie retourne au modèle. Le détail montre le script, chaque requête qu'il a faite
+  (entrée et sortie), ce qu'il a écrit dans la console et son résultat, ou l'erreur qui
+  l'a arrêté.
+
+C'est la lib [spring-ai-code-mode](https://github.com/MattSerra06/spring-ai-code-mode) :
+`CodeMode` construit son `CodeModeToolCallingAdvisor` pour chaque run en mode code, à la
+place de la boucle d'outils que le `ChatClient` ajouterait. Les outils restent les mêmes :
+les appels du programme passent par eux et sont rapportés au run comme les autres. Le bac
+à sable n'a ni fichiers, ni réseau, ni classes Java : il ne peut faire que ce que les
+outils permettent, avec des limites de temps, d'instructions et d'appels par programme.
+Sur un JDK standard, sans la bibliothèque d'isolation de GraalJS, la mémoire d'un
+programme n'est pas limitée (le log de démarrage du premier run le signale).
 
 ## Outils de données pour les interfaces
 
@@ -322,7 +359,7 @@ l'utilise.
 | Requête | Rôle |
 | --- | --- |
 | `GET /api/runs/options` | Modèles et niveaux de raisonnement proposés, avec les valeurs par défaut |
-| `POST /api/runs` | Envoie `{"sessionId", "message", "model", "reasoningEffort"}` ; sans `sessionId`, crée une conversation ; `model` et `reasoningEffort` sont optionnels et doivent faire partie des choix proposés (sinon `400`). Répond `202` avec `{"runId", "session"}` |
+| `POST /api/runs` | Envoie `{"sessionId", "message", "model", "reasoningEffort", "mode"}` ; sans `sessionId`, crée une conversation ; `model` et `reasoningEffort` sont optionnels et doivent faire partie des choix proposés (sinon `400`) ; `mode` vaut `classic` (par défaut) ou `code`. Répond `202` avec `{"runId", "session"}` |
 | `GET /api/runs/{id}/events` | Flux SSE du run, reprenable avec `Last-Event-ID` |
 | `GET /api/sessions` | Conversations, la plus récente d'abord |
 | `GET /api/sessions/{id}` | Messages d'une conversation, et `activeRunId` si une réponse est en cours |
@@ -348,6 +385,11 @@ id:3
 event:done
 data:{"interrupted":false}
 ```
+
+Entre les deux : `event:thinking` (résumé du raisonnement), `event:tool` et
+`event:tool-result` (un appel d'outil et sa réponse ; en code mode, `"script"` nomme le
+programme qui l'a fait), `event:script` et `event:script-result` (en code mode, un
+programme du modèle, puis ce qu'il a renvoyé, sa console, et s'il a échoué).
 
 Un run qui échoue se termine par un `event:failed` avec `{"message": "..."}` à la place
 de `done`. Le flux se ferme après le dernier événement : le client doit alors fermer son

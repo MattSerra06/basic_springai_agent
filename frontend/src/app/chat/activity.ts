@@ -1,6 +1,7 @@
 /**
  * What the agent does while it writes a reply, as its run reports it: what it thinks, the
- * tools it runs and what they answer. One line says where it is, in place of a loader, and
+ * tools it runs and what they answer; in code mode, the programs it writes and the
+ * requests they make. One line says where it is, in place of a loader, and
  * unfolds into the whole trail. None of it is stored: a conversation opened again shows
  * its replies only.
  */
@@ -8,10 +9,10 @@ export interface Activity {
   /** What happened, in order. */
   steps: Step[];
   /** What the agent is busy with. */
-  now: 'thinking' | 'tool' | 'writing';
+  now: 'thinking' | 'tool' | 'script' | 'writing';
 }
 
-export type Step = Thought | ToolUse;
+export type Step = Thought | ToolUse | Script;
 
 /** A stretch of the model's own summary of its reasoning. */
 export interface Thought {
@@ -32,6 +33,23 @@ export interface ToolUse {
   output?: string;
   /** The tool failed: output says why. */
   failed?: boolean;
+  /** In code mode, the id of the program that made the call. */
+  script?: string;
+}
+
+/** In code mode: a program the model wrote, that calls the tools. */
+export interface Script {
+  kind: 'script';
+  /** Names the program within its run. */
+  id: string;
+  /** The JavaScript the model wrote. */
+  code: string;
+  /** What it returned, as JSON, or why it failed; absent while it runs. */
+  output?: string;
+  /** What it wrote to the console. */
+  logs?: string[];
+  /** It did not run to the end: output says why. */
+  failed?: boolean;
 }
 
 /** The model thought some more. */
@@ -47,12 +65,41 @@ export function thought(activity: Activity | undefined, text: string): Activity 
   };
 }
 
-/** The model started a tool. */
+/** The model started a tool, or a program of the model did. */
 export function toolStarted(
   activity: Activity | undefined,
-  call: { id: string; name: string; activity: string; input: string },
+  call: { id: string; name: string; activity: string; input: string; script?: string },
 ): Activity {
   return { steps: [...(activity?.steps ?? []), { kind: 'tool', ...call }], now: 'tool' };
+}
+
+/** In code mode, the model started a program. */
+export function scriptStarted(
+  activity: Activity | undefined,
+  script: { id: string; code: string },
+): Activity {
+  return { steps: [...(activity?.steps ?? []), { kind: 'script', ...script }], now: 'script' };
+}
+
+/** A program the model started is over. */
+export function scriptFinished(
+  activity: Activity | undefined,
+  id: string,
+  output: string,
+  logs: string[],
+  failed: boolean,
+): Activity | undefined {
+  if (!activity) {
+    return activity;
+  }
+  return {
+    ...activity,
+    steps: activity.steps.map((step) =>
+      step.kind === 'script' && step.id === id && step.output === undefined
+        ? { ...step, output, logs, failed }
+        : step,
+    ),
+  };
 }
 
 /** A tool the model started has answered. */
@@ -111,6 +158,9 @@ function doing(activity: Activity | undefined): string {
       return tool.activity || toolLabel(tool.name);
     }
   }
+  if (activity?.now === 'script') {
+    return 'Exécution du script';
+  }
   const thinking = lastOf(steps, 'thought');
   return (thinking && headline(thinking.text)) || 'Réflexion';
 }
@@ -142,15 +192,15 @@ export function headline(thinking: string): string {
 }
 
 /**
- * What is left to say once the reply is there: the tools that were run, in order; for a
- * reply that only took thinking, that it did.
+ * What is left to say once the reply is there: the programs and the tools that were run,
+ * in order; for a reply that only took thinking, that it did.
  */
 export function trace(activity: Activity | undefined): string {
   const steps = activity?.steps ?? [];
   const counts = new Map<string, number>();
   for (const step of steps) {
-    if (step.kind === 'tool') {
-      const label = toolLabel(step.name);
+    if (step.kind === 'tool' || step.kind === 'script') {
+      const label = step.kind === 'script' ? 'Script' : toolLabel(step.name);
       counts.set(label, (counts.get(label) ?? 0) + 1);
     }
   }

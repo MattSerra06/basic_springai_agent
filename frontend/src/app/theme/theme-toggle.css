@@ -36,7 +36,7 @@ fieldset::after {
   position: absolute;
   bottom: var(--space-1);
   left: 0;
-  width: calc(100% / 3);
+  width: calc(100% / var(--count, 3));
   height: var(--stroke);
   border-inline: var(--space-2) solid transparent;
   background: var(--color-ink);

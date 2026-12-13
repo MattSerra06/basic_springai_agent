@@ -2,6 +2,8 @@ package io.github.mattserra06.agent.chat;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.mattserra06.agent.session.Conversations;
 import io.github.mattserra06.agent.session.SessionCompactor;
@@ -32,6 +34,8 @@ public class ChatService {
 
     private static final int SHOWN_OUTPUT = 6_000;
 
+    private static final int SHOWN_SCRIPT = 20_000;
+
     private final ChatClient chatClient;
     private final Conversations conversations;
     private final ActiveTurns activeTurns;
@@ -39,10 +43,12 @@ public class ChatService {
     private final RunOptions runOptions;
     private final SessionCompactor compactor;
     private final AgentTools tools;
+    private final CodeMode codeModeAdvisors;
 
     public ChatService(ChatClient chatClient, Conversations conversations, ActiveTurns activeTurns, RunStore runs,
-                       RunOptions runOptions, SessionCompactor compactor, AgentTools tools) {
+                       RunOptions runOptions, SessionCompactor compactor, AgentTools tools, CodeMode codeMode) {
         this.tools = tools;
+        this.codeModeAdvisors = codeMode;
         this.chatClient = chatClient;
         this.conversations = conversations;
         this.activeTurns = activeTurns;
@@ -65,6 +71,15 @@ public class ChatService {
      */
     public RunStarted start(@Nullable String sessionId, String message, @Nullable String model,
                             @Nullable String reasoningEffort) {
+        return start(sessionId, message, model, reasoningEffort, ToolMode.CLASSIC);
+    }
+
+    /**
+     * As {@link #start(String, String, String, String)}, with the way the model calls its
+     * tools: one by one, or from a program it writes (code mode).
+     */
+    public RunStarted start(@Nullable String sessionId, String message, @Nullable String model,
+                            @Nullable String reasoningEffort, ToolMode mode) {
         RunOptions.Selection selection = runOptions.select(model, reasoningEffort);
         SessionView session = (sessionId != null) ? conversations.get(sessionId) : conversations.create(message);
         Turn turn = activeTurns.start(session.id());
@@ -76,7 +91,7 @@ public class ChatService {
             activeTurns.finish(session.id(), turn);
             throw ex;
         }
-        work(run, turn, selection)
+        work(run, turn, selection, mode)
                 .subscribeOn(Schedulers.boundedElastic())
                 .subscribe(event -> {
                 }, error -> log.error("Run {} ended without telling its clients", run.id(), error));
@@ -97,8 +112,41 @@ public class ChatService {
      * grown too long. The next turn of the session waits for that, so the history never
      * changes under a running turn.
      */
-    private Flux<ChatEvent> work(Run run, Turn turn, RunOptions.Selection selection) {
+    private Flux<ChatEvent> work(Run run, Turn turn, RunOptions.Selection selection, ToolMode mode) {
         String sessionId = run.sessionId();
+        boolean codeMode = mode == ToolMode.CODE;
+        // In code mode, the program that is running: the calls it makes are shown under it
+        AtomicReference<String> script = new AtomicReference<>();
+        AtomicInteger scripts = new AtomicInteger();
+        AgentTools.Listener toolListener = new AgentTools.Listener() {
+
+            @Override
+            public void started(String id, String tool, String activity, String input) {
+                report(run, new ChatEvent.ToolCall(id, tool, activity, cut(input, SHOWN_INPUT),
+                        codeMode ? script.get() : null));
+            }
+
+            @Override
+            public void finished(String id, String output, boolean failed) {
+                report(run, new ChatEvent.ToolResult(id, cut(output, SHOWN_OUTPUT), failed));
+            }
+        };
+        CodeMode.Listener scriptListener = new CodeMode.Listener() {
+
+            @Override
+            public String started(String code) {
+                String id = "s" + scripts.incrementAndGet();
+                script.set(id);
+                report(run, new ChatEvent.Script(id, cut(code, SHOWN_SCRIPT)));
+                return id;
+            }
+
+            @Override
+            public void finished(String id, String output, List<String> logs, boolean failed) {
+                script.compareAndSet(id, null);
+                report(run, new ChatEvent.ScriptResult(id, cut(output, SHOWN_OUTPUT), logs, failed));
+            }
+        };
 
         Flux<ChatEvent> reply = Flux.defer(() -> {
             // A stop does not shorten this wait: the previous turn must have settled the
@@ -110,25 +158,21 @@ public class ChatService {
                 storeUnansweredMessage(run);
                 return Flux.empty();
             }
-            return chatClient.prompt()
+            ChatClient.ChatClientRequestSpec request = chatClient.prompt()
                     .options(OpenAiResponsesChatOptions.builder()
                             .model(selection.model())
                             .reasoningEffort(selection.reasoningEffort())
                             .reasoningSummary(selection.reasoningSummary()))
                     .user(run.message())
-                    // Each tool call says what it is for, and is told to the run: see AgentTools
-                    .tools((Object[]) tools.reportingTo(new AgentTools.Listener() {
-
-                        @Override
-                        public void started(String id, String tool, String activity, String input) {
-                            report(run, new ChatEvent.ToolCall(id, tool, activity, cut(input, SHOWN_INPUT)));
-                        }
-
-                        @Override
-                        public void finished(String id, String output, boolean failed) {
-                            report(run, new ChatEvent.ToolResult(id, cut(output, SHOWN_OUTPUT), failed));
-                        }
-                    }))
+                    // Each tool call is told to the run, and in classic mode says what it
+                    // is for: see AgentTools
+                    .tools((Object[]) tools.reportingTo(toolListener, !codeMode));
+            if (codeMode) {
+                // Replaces the tool-calling loop the ChatClient would add: the model gets
+                // execute_code, and its programs call the tools above
+                request = request.advisors(codeModeAdvisors.advisor(scriptListener));
+            }
+            return request
                     .advisors(SessionAdvisors.session(sessionId))
                     .advisors(InterruptAdvisor.builder().interruptSignal(turn::isInterrupted).build())
                     .stream()

@@ -53,6 +53,12 @@ export interface RunSettings {
   reasoningEffort: string;
 }
 
+/**
+ * How the model calls its tools: one by one (classic), or from a JavaScript program it
+ * writes, run in a sandbox on the backend (code).
+ */
+export type ToolMode = 'classic' | 'code';
+
 /** A tool call, as a run tells it when it starts. */
 export interface ToolCall {
   /** Names the call within its run. */
@@ -62,6 +68,16 @@ export interface ToolCall {
   activity: string;
   /** Its arguments, as JSON. */
   input: string;
+  /** In code mode, the program that made the call. */
+  script?: string;
+}
+
+/** In code mode, a program the model starts. */
+export interface ScriptRun {
+  /** Names the program within its run. */
+  id: string;
+  /** The JavaScript the model wrote. */
+  code: string;
 }
 
 /** What following a run reports. Exactly one of done, failed and lost ends it. */
@@ -73,6 +89,10 @@ export interface RunHandlers {
   tool(call: ToolCall): void;
   /** A tool the model started has answered, or failed. */
   toolResult(id: string, output: string, failed: boolean): void;
+  /** In code mode, the model starts a program. */
+  script(script: ScriptRun): void;
+  /** A program the model started is over: what it returned, or why it stopped. */
+  scriptResult(id: string, output: string, logs: string[], failed: boolean): void;
   done(interrupted: boolean): void;
   failed(message: string): void;
   /** The event stream is gone for good, e.g. the backend no longer knows the run. */
@@ -107,18 +127,20 @@ export class ChatService {
   /**
    * Sends a message. The backend answers at once and works on the reply in the
    * background: it is read with {@link watch}. Without a session id a new conversation
-   * is started; without settings the backend's default model and effort are used.
+   * is started; without settings the backend's default model and effort are used, and
+   * without a mode the classic one.
    */
   start(
     message: string,
     sessionId: string | null,
     settings?: RunSettings | null,
+    mode?: ToolMode,
   ): Promise<RunStarted> {
     return json(
       fetch('/api/runs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, message, ...settings }),
+        body: JSON.stringify({ sessionId, message, ...settings, mode }),
       }),
     );
   }
@@ -157,12 +179,26 @@ export class ChatService {
           name: call.name,
           activity: call.activity ?? '',
           input: call.input ?? '',
+          ...(call.script ? { script: String(call.script) } : {}),
         });
       }
     });
     source.addEventListener('tool-result', (event) => {
       const result = JSON.parse((event as MessageEvent).data);
       handlers.toolResult(String(result.id ?? ''), result.output ?? '', result.failed === true);
+    });
+    source.addEventListener('script', (event) => {
+      const script = JSON.parse((event as MessageEvent).data);
+      handlers.script({ id: String(script.id ?? ''), code: script.code ?? '' });
+    });
+    source.addEventListener('script-result', (event) => {
+      const result = JSON.parse((event as MessageEvent).data);
+      handlers.scriptResult(
+        String(result.id ?? ''),
+        result.output ?? '',
+        Array.isArray(result.logs) ? result.logs.map(String) : [],
+        result.failed === true,
+      );
     });
     source.addEventListener('done', (event) => {
       const interrupted = JSON.parse((event as MessageEvent).data).interrupted === true;

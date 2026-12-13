@@ -116,6 +116,50 @@ summary:focus-visible .chevron,
 .io.failed > summary {
   color: var(--color-danger);
 }
+/* In code mode: the program, open, and the requests it made along a hairline of their own. */
+.script {
+  max-height: 28rem;
+}
+.sub {
+  margin-top: var(--space-2);
+}
+.calls {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-1) 0 var(--space-1) var(--space-4);
+  border-left: var(--rule);
+  list-style: none;
+}
+.calls li {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+/*
+ * The tokens of the program, as highlight.js names them, in the colours of the replies'
+ * code. They are drawn as HTML, out of reach of this component's scoped styles.
+ */
+.script ::ng-deep :is(.hljs-keyword, .hljs-doctag) {
+  color: var(--code-keyword);
+}
+.script ::ng-deep :is(.hljs-string, .hljs-regexp) {
+  color: var(--code-string);
+}
+.script ::ng-deep :is(.hljs-number, .hljs-literal) {
+  color: var(--code-number);
+}
+.script ::ng-deep :is(.hljs-title, .hljs-built_in, .hljs-type) {
+  color: var(--code-title);
+}
+.script ::ng-deep :is(.hljs-attr, .hljs-property, .hljs-variable) {
+  color: var(--code-attr);
+}
+.script ::ng-deep .hljs-comment {
+  color: var(--color-ink-soft);
+  font-style: italic;
+}
+
 pre {
   max-height: 18rem;
   margin: var(--space-2) 0 0;

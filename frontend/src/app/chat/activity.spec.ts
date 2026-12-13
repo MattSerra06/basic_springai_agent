@@ -3,6 +3,8 @@ import {
   activityLine,
   headline,
   readable,
+  scriptFinished,
+  scriptStarted,
   thought,
   thoughtBlocks,
   toolFinished,
@@ -109,6 +111,31 @@ describe('activity', () => {
       text: 'Suite',
       busy: true,
     });
+  });
+
+  it('follows a program of code mode, the requests it makes and what it returned', () => {
+    let activity: Activity | undefined = scriptStarted(undefined, { id: 's1', code: 'return 1;' });
+    expect(activityLine(activity, true, false)).toEqual({
+      text: 'Exécution du script',
+      busy: true,
+    });
+
+    activity = toolStarted(activity, { ...call('1', 'linkup_search'), script: 's1' });
+    // A request of the program says which tool runs: the model gave no line for it
+    expect(activityLine(activity, true, false)).toEqual({ text: 'Recherche web', busy: true });
+    activity = toolFinished(activity, '1', '{}', false);
+    activity = scriptFinished(activity, 's1', '1', ['ok'], false);
+    activity = scriptFinished(activity, 's1', 'again', [], true);
+
+    expect(activity!.steps[0]).toEqual({
+      kind: 'script',
+      id: 's1',
+      code: 'return 1;',
+      output: '1',
+      logs: ['ok'],
+      failed: false,
+    });
+    expect(trace(writing(activity))).toBe('Script · Recherche web');
   });
 
   it('says of a reply that needed no tool that it took thinking, or nothing at all', () => {

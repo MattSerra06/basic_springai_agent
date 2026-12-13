@@ -19,6 +19,7 @@ import { SessionList } from '../sessions/session-list';
 import { ThemeToggle } from '../theme/theme-toggle';
 import { ActivityTrail } from './activity-trail';
 import { ChatStore } from './chat.store';
+import { ModeToggle } from './mode-toggle';
 import { ReplyPartsPipe } from './reply-parts';
 import { RunSettingsBar } from './run-settings';
 
@@ -35,6 +36,7 @@ const NARROW = '(max-width: 48rem)';
   imports: [
     ActivityTrail,
     GeneratedUi,
+    ModeToggle,
     ReplyPartsPipe,
     RouterLink,
     RunSettingsBar,

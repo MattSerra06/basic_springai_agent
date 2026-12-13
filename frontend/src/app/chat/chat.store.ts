@@ -1,6 +1,13 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { thought, toolFinished, toolStarted, writing } from './activity';
-import { ChatService, Message, RunOptions, RunSettings, Session } from './chat.service';
+import {
+  scriptFinished,
+  scriptStarted,
+  thought,
+  toolFinished,
+  toolStarted,
+  writing,
+} from './activity';
+import { ChatService, Message, RunOptions, RunSettings, Session, ToolMode } from './chat.service';
 
 /**
  * The state of the UI: the conversations of the sidebar, the one that is open, and the
@@ -39,6 +46,13 @@ export class ChatStore {
   readonly model = signal<string | null>(null);
   /** How hard the model reasons on the next message. */
   readonly reasoningEffort = signal<string | null>(null);
+  /** How the model calls its tools on the next message; the last choice made in this browser. */
+  readonly mode = signal<ToolMode>(savedMode());
+
+  chooseMode(mode: ToolMode): void {
+    this.mode.set(mode);
+    saveMode(mode);
+  }
 
   async loadSessions(): Promise<void> {
     try {
@@ -150,7 +164,7 @@ export class ChatStore {
     this.stopWhenStarted = false;
 
     try {
-      const started = await this.api.start(message, sessionId, this.settings());
+      const started = await this.api.start(message, sessionId, this.settings(), this.mode());
       if (sessionId === null) {
         // The conversation exists from now on, wherever the user has gone meanwhile.
         this.sessions.update((all) => [started.session, ...all]);
@@ -246,6 +260,18 @@ export class ChatStore {
           activity: toolFinished(reply.activity, id, output, failed),
         }));
       },
+      script: (script) => {
+        this.updateReply((reply) => ({
+          ...reply,
+          activity: scriptStarted(reply.activity, script),
+        }));
+      },
+      scriptResult: (id, output, logs, failed) => {
+        this.updateReply((reply) => ({
+          ...reply,
+          activity: scriptFinished(reply.activity, id, output, logs, failed),
+        }));
+      },
       done: (interrupted) => {
         if (interrupted) {
           this.updateReply((reply) => ({ ...reply, interrupted: true }));
@@ -314,6 +340,24 @@ export class ChatStore {
 }
 
 const SETTINGS_KEY = 'agent.run-settings';
+const MODE_KEY = 'agent.tool-mode';
+
+/** The mode last chosen in this browser; classic until one is. */
+function savedMode(): ToolMode {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'code' ? 'code' : 'classic';
+  } catch {
+    return 'classic';
+  }
+}
+
+function saveMode(mode: ToolMode): void {
+  try {
+    localStorage.setItem(MODE_KEY, mode);
+  } catch {
+    // A convenience only: the choice still applies to this page.
+  }
+}
 
 /** The choices last made in this browser; storage may be unavailable or hold anything. */
 function savedSettings(): Partial<RunSettings> {

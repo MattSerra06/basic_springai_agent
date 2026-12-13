@@ -50,6 +50,9 @@ function recorder(): RunHandlers & { calls: unknown[][] } {
     thinking: (text) => calls.push(['thinking', text]),
     tool: (call) => calls.push(['tool', call]),
     toolResult: (id, output, failed) => calls.push(['toolResult', id, output, failed]),
+    script: (script) => calls.push(['script', script]),
+    scriptResult: (id, output, logs, failed) =>
+      calls.push(['scriptResult', id, output, logs, failed]),
     done: (interrupted) => calls.push(['done', interrupted]),
     failed: (message) => calls.push(['failed', message]),
     lost: () => calls.push(['lost']),
@@ -168,6 +171,41 @@ describe('ChatService', () => {
       ['text', 'Il pleut.'],
     ]);
     expect(source.readyState).toBe(FakeEventSource.OPEN);
+  });
+
+  it('reports the programs of code mode and the requests they make', () => {
+    const handlers = recorder();
+    service.watch('r1', handlers);
+    const source = FakeEventSource.last;
+
+    source.receive({ id: 's1', code: 'return 1;' }, 'script');
+    source.receive(
+      { id: '1', name: 'linkup_search', activity: '', input: '{}', script: 's1' },
+      'tool',
+    );
+    source.receive({ id: 's1', output: '1', logs: ['ok'], failed: false }, 'script-result');
+    source.receive({ id: 's2', output: 'SYNTAX_ERROR : oops', failed: true }, 'script-result');
+
+    expect(handlers.calls).toEqual([
+      ['script', { id: 's1', code: 'return 1;' }],
+      ['tool', { id: '1', name: 'linkup_search', activity: '', input: '{}', script: 's1' }],
+      ['scriptResult', 's1', '1', ['ok'], false],
+      ['scriptResult', 's2', 'SYNTAX_ERROR : oops', [], true],
+    ]);
+  });
+
+  it('sends the mode the model calls its tools in', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('{"runId":"r1","session":{}}', { status: 202 }));
+
+    await service.start('Bonjour', 's1', null, 'code');
+
+    expect(JSON.parse(fetchSpy.mock.calls[0][1]!.body as string)).toEqual({
+      sessionId: 's1',
+      message: 'Bonjour',
+      mode: 'code',
+    });
   });
 
   it('reports a failed run and closes the stream', () => {

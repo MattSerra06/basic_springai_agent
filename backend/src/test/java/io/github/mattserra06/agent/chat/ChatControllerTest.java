@@ -53,7 +53,7 @@ class ChatControllerTest {
 
     @Test
     void acceptsAMessageAndNamesTheRunToReadTheReplyFrom() throws Exception {
-        given(chatService.start(null, "Hi", null, null)).willReturn(new ChatService.RunStarted("r1",
+        given(chatService.start(null, "Hi", null, null, ToolMode.CLASSIC)).willReturn(new ChatService.RunStarted("r1",
                 new SessionView("s1", "Hi", Instant.parse("2026-01-01T00:00:00Z"))));
 
         mockMvc.perform(post("/api/runs").contentType(MediaType.APPLICATION_JSON).content("{\"message\":\"Hi\"}"))
@@ -65,13 +65,32 @@ class ChatControllerTest {
 
     @Test
     void passesTheChosenModelAndReasoningEffortOn() throws Exception {
-        given(chatService.start("s1", "Hi", "gpt-6.1-terra", "high")).willReturn(new ChatService.RunStarted("r1",
-                new SessionView("s1", "Hi", Instant.parse("2026-01-01T00:00:00Z"))));
+        given(chatService.start("s1", "Hi", "gpt-6.1-terra", "high", ToolMode.CLASSIC))
+                .willReturn(new ChatService.RunStarted("r1",
+                        new SessionView("s1", "Hi", Instant.parse("2026-01-01T00:00:00Z"))));
 
         mockMvc.perform(post("/api/runs").contentType(MediaType.APPLICATION_JSON).content("""
                         {"sessionId":"s1","message":"Hi","model":"gpt-6.1-terra","reasoningEffort":"high"}"""))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.runId").value("r1"));
+    }
+
+    @Test
+    void passesCodeModeOn() throws Exception {
+        given(chatService.start("s1", "Hi", null, null, ToolMode.CODE)).willReturn(new ChatService.RunStarted("r1",
+                new SessionView("s1", "Hi", Instant.parse("2026-01-01T00:00:00Z"))));
+
+        mockMvc.perform(post("/api/runs").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"sessionId":"s1","message":"Hi","mode":"code"}"""))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.runId").value("r1"));
+    }
+
+    @Test
+    void rejectsAModeThatDoesNotExist() throws Exception {
+        mockMvc.perform(post("/api/runs").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"message":"Hi","mode":"turbo"}"""))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -98,7 +117,8 @@ class ChatControllerTest {
 
     @Test
     void answersConflictWhenTheSessionIsStillReplying() throws Exception {
-        given(chatService.start("s1", "Hi", null, null)).willThrow(new ResponseStatusException(HttpStatus.CONFLICT));
+        given(chatService.start("s1", "Hi", null, null, ToolMode.CLASSIC))
+                .willThrow(new ResponseStatusException(HttpStatus.CONFLICT));
 
         mockMvc.perform(post("/api/runs").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"sessionId\":\"s1\",\"message\":\"Hi\"}"))

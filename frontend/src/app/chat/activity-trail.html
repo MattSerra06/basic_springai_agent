@@ -8,6 +8,26 @@
   }
 </ng-template>
 
+<!-- A tool call: what it is for, then what it was given and what it answered, folded. -->
+<ng-template #tool let-entry>
+  <p class="kicker">{{ entry.label }}</p>
+  @if (entry.what) {
+    <p>{{ entry.what }}</p>
+  }
+  <details class="io">
+    <summary>Entrée</summary>
+    <pre>{{ entry.input }}</pre>
+  </details>
+  @if (entry.output !== null) {
+    <details class="io" [class.failed]="entry.failed">
+      <summary>{{ entry.failed ? 'Erreur' : 'Sortie' }}</summary>
+      <pre>{{ entry.output }}</pre>
+    </details>
+  } @else if (live()) {
+    <p class="running">En cours…</p>
+  }
+</ng-template>
+
 @if (line().busy || line().text) {
   @if (entries().length) {
     <details class="trail">
@@ -20,27 +40,55 @@
       <ol class="steps">
         @for (entry of entries(); track $index) {
           <li>
-            @if (entry.kind === 'thought') {
-              <p class="kicker">Réflexion</p>
-              @for (block of entry.blocks; track $index) {
-                <p [class.title]="block.title">{{ block.text }}</p>
+            @switch (entry.kind) {
+              @case ('thought') {
+                <p class="kicker">Réflexion</p>
+                @for (block of entry.blocks; track $index) {
+                  <p [class.title]="block.title">{{ block.text }}</p>
+                }
               }
-            } @else {
-              <p class="kicker">{{ entry.label }}</p>
-              @if (entry.what) {
-                <p>{{ entry.what }}</p>
+              @case ('tool') {
+                <ng-container
+                  [ngTemplateOutlet]="tool"
+                  [ngTemplateOutletContext]="{ $implicit: entry }"
+                />
               }
-              <details class="io">
-                <summary>Entrée</summary>
-                <pre>{{ entry.input }}</pre>
-              </details>
-              @if (entry.output !== null) {
-                <details class="io" [class.failed]="entry.failed">
-                  <summary>{{ entry.failed ? 'Erreur' : 'Sortie' }}</summary>
-                  <pre>{{ entry.output }}</pre>
-                </details>
-              } @else if (live()) {
-                <p class="running">En cours…</p>
+              @case ('script') {
+                <p class="kicker">Script</p>
+                @if (entry.html !== null) {
+                  <pre class="script" [innerHTML]="entry.html"></pre>
+                } @else {
+                  <pre class="script">{{ entry.code }}</pre>
+                }
+                @if (entry.calls.length) {
+                  <p class="kicker sub">
+                    {{ entry.calls.length }} requête{{ entry.calls.length > 1 ? 's' : '' }}
+                  </p>
+                  <ol class="calls">
+                    @for (call of entry.calls; track $index) {
+                      <li>
+                        <ng-container
+                          [ngTemplateOutlet]="tool"
+                          [ngTemplateOutletContext]="{ $implicit: call }"
+                        />
+                      </li>
+                    }
+                  </ol>
+                }
+                @if (entry.logs.length) {
+                  <details class="io">
+                    <summary>Console</summary>
+                    <pre>{{ entry.logs.join('\n') }}</pre>
+                  </details>
+                }
+                @if (entry.output !== null) {
+                  <details class="io" [class.failed]="entry.failed" [open]="entry.failed">
+                    <summary>{{ entry.failed ? 'Erreur' : 'Résultat' }}</summary>
+                    <pre>{{ entry.output }}</pre>
+                  </details>
+                } @else if (live()) {
+                  <p class="running">En cours…</p>
+                }
               }
             }
           </li>

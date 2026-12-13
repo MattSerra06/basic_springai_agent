@@ -46,6 +46,16 @@ public final class AgentTools {
      * @param listener told of every call, on the thread that runs the tool
      */
     ToolCallback[] reportingTo(Listener listener) {
+        return reportingTo(listener, true);
+    }
+
+    /**
+     * The tools for one run.
+     * @param listener told of every call, on the thread that runs the tool
+     * @param askActivity whether the model says what each call is for; not in code mode,
+     * where a program makes the calls and is shown itself
+     */
+    ToolCallback[] reportingTo(Listener listener, boolean askActivity) {
         AtomicInteger calls = new AtomicInteger();
         // The augmented tool reads the activity, then calls the tool itself on the same
         // thread: that is how the one hands the activity over to the other
@@ -53,6 +63,9 @@ public final class AgentTools {
         ToolCallback[] reported = tools.stream()
                 .map(tool -> new Reported(tool, listener, calls, said))
                 .toArray(ToolCallback[]::new);
+        if (!askActivity) {
+            return reported;
+        }
         return AugmentedToolCallbackProvider.<Activity>builder()
                 .delegate(() -> reported)
                 .argumentType(Activity.class)

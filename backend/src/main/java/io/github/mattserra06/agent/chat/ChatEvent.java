@@ -1,8 +1,12 @@
 package io.github.mattserra06.agent.chat;
 
+import java.util.List;
+
+import org.jspecify.annotations.Nullable;
+
 /**
- * What a run produces, in order: Text, Thinking, ToolCall and ToolResult as they come,
- * then Done or Failed. Text is the reply; the others say what the model is doing while
+ * What a run produces, in order: Text, Thinking, ToolCall and ToolResult (and in code
+ * mode Script and ScriptResult) as they come, then Done or Failed. Text is the reply; the others say what the model is doing while
  * the reply is not there yet, and are not part of it.
  */
 public sealed interface ChatEvent {
@@ -22,8 +26,33 @@ public sealed interface ChatEvent {
      * @param activity what the model says the call is for, in its words; empty when it
      * did not say
      * @param input the arguments of the call, as JSON; cut when very long
+     * @param script in code mode, the id of the {@link Script} that made the call;
+     * {@code null} when the model called the tool itself
      */
-    record ToolCall(String id, String name, String activity, String input) implements ChatEvent {
+    record ToolCall(String id, String name, String activity, String input, @Nullable String script)
+            implements ChatEvent {
+
+        public ToolCall(String id, String name, String activity, String input) {
+            this(id, name, activity, input, null);
+        }
+    }
+
+    /**
+     * In code mode, the model starts a program that calls the tools.
+     * @param id names the program within the run; its {@link ScriptResult} carries the same
+     * @param code the JavaScript the model wrote; cut when very long
+     */
+    record Script(String id, String code) implements ChatEvent {
+    }
+
+    /**
+     * A program the model started is over.
+     * @param id the id of its {@link Script}
+     * @param output what it returned, as JSON, or why it failed; cut when very long
+     * @param logs what it wrote to the console, line by line
+     * @param failed it did not run to the end: the model was told why, and may try again
+     */
+    record ScriptResult(String id, String output, List<String> logs, boolean failed) implements ChatEvent {
     }
 
     /**

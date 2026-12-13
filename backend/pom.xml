@@ -20,6 +20,7 @@
         <java.version>21</java.version>
         <spring-ai.version>2.1.0</spring-ai.version>
         <spring-ai-agent-utils.version>0.14.0</spring-ai-agent-utils.version>
+        <spring-ai-code-mode.version>0.1.0-SNAPSHOT</spring-ai-code-mode.version>
     </properties>
 
     <dependencyManagement>
@@ -57,6 +58,14 @@
             <groupId>org.springaicommunity</groupId>
             <artifactId>spring-ai-agent-utils</artifactId>
             <version>${spring-ai-agent-utils.version}</version>
+        </dependency>
+        <!-- Code mode: the model calls the tools from a JavaScript program, run in a
+             GraalJS sandbox (https://github.com/MattSerra06/spring-ai-code-mode, not on
+             Maven Central yet: install it locally first, see the README) -->
+        <dependency>
+            <groupId>io.github.mattserra06</groupId>
+            <artifactId>spring-ai-code-mode-graaljs</artifactId>
+            <version>${spring-ai-code-mode.version}</version>
         </dependency>
         <dependency>
             <groupId>com.h2database</groupId>

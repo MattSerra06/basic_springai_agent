@@ -1,6 +1,7 @@
 package io.github.mattserra06.agent.chat;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import io.github.mattserra06.agent.AgentProperties;
@@ -54,7 +55,7 @@ public class ChatController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     public ChatService.RunStarted start(@Valid @RequestBody ChatRequest request) {
         return chatService.start(request.sessionId(), request.message(), request.model(),
-                request.reasoningEffort());
+                request.reasoningEffort(), ToolMode.of(request.mode()));
     }
 
     /**
@@ -67,9 +68,14 @@ public class ChatController {
      * <li>{@code event:thinking} — {@code {"text":"..."}}, deltas of the model's summary
      * of its reasoning, to show while the reply is not there yet;</li>
      * <li>{@code event:tool} — {@code {"id":"1","name":"...","activity":"...","input":"{...}"}},
-     * a tool the model starts, what it says the call is for, and its arguments;</li>
+     * a tool the model starts, what it says the call is for, and its arguments; in code
+     * mode with {@code "script":"s1"}, the program that made the call;</li>
      * <li>{@code event:tool-result} — {@code {"id":"1","output":"...","failed":false}},
      * what that call answered;</li>
+     * <li>{@code event:script} — {@code {"id":"s1","code":"..."}}, in code mode, a
+     * program the model starts;</li>
+     * <li>{@code event:script-result} — {@code {"id":"s1","output":"...","logs":[],"failed":false}},
+     * what it returned, or why it stopped, and what it wrote to the console;</li>
      * <li>{@code event:done} — {@code {"interrupted":false}}, last;</li>
      * <li>{@code event:failed} — {@code {"message":"..."}}, last, instead of
      * {@code done} when the run failed.</li>
@@ -105,15 +111,31 @@ public class ChatController {
         return switch (runEvent.event()) {
             case ChatEvent.Text text -> sse.data(Map.of("text", text.text())).build();
             case ChatEvent.Thinking thinking -> sse.event("thinking").data(Map.of("text", thinking.text())).build();
-            case ChatEvent.ToolCall call -> sse.event("tool")
-                    .data(Map.of("id", call.id(), "name", call.name(), "activity", call.activity(), "input",
-                            call.input()))
-                    .build();
+            case ChatEvent.ToolCall call -> sse.event("tool").data(toolCall(call)).build();
             case ChatEvent.ToolResult result -> sse.event("tool-result")
                     .data(Map.of("id", result.id(), "output", result.output(), "failed", result.failed()))
+                    .build();
+            case ChatEvent.Script script -> sse.event("script")
+                    .data(Map.of("id", script.id(), "code", script.code()))
+                    .build();
+            case ChatEvent.ScriptResult result -> sse.event("script-result")
+                    .data(Map.of("id", result.id(), "output", result.output(), "logs", result.logs(), "failed",
+                            result.failed()))
                     .build();
             case ChatEvent.Done done -> sse.event("done").data(Map.of("interrupted", done.interrupted())).build();
             case ChatEvent.Failed failed -> sse.event("failed").data(Map.of("message", failed.message())).build();
         };
+    }
+
+    private static Map<String, Object> toolCall(ChatEvent.ToolCall call) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", call.id());
+        data.put("name", call.name());
+        data.put("activity", call.activity());
+        data.put("input", call.input());
+        if (call.script() != null) {
+            data.put("script", call.script());
+        }
+        return data;
     }
 }
