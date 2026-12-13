@@ -1,157 +1,195 @@
 package io.github.mattserra06.agent;
 
-import io.github.mattserra06.agent.eodhd.FakeEodhd;
-import org.junit.jupiter.api.AfterAll;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import io.github.mattserra06.agent.chat.ChatService;
+import io.github.mattserra06.agent.chat.RunEvent;
+import io.github.mattserra06.agent.chat.RunStore;
+import io.github.mattserra06.agent.dashboard.DataTools;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
-import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * What a dashboard asks of the backend, over HTTP: the whole backend, with a local MCP
- * server in place of EODHD's.
+ * What a dashboard asks of the backend, over HTTP: the whole backend, with a scripted
+ * model and a data tool of the test's own in place of a real data source.
  */
 @SpringBootTest(properties = {
         "spring.ai.openai.api-key=test",
         "spring.datasource.url=jdbc:h2:mem:dashboards-test;DB_CLOSE_DELAY=-1",
-        "agent.linkup.api-key=",
-        "agent.eodhd.api-key=" + FakeEodhd.API_KEY,
-        "agent.eodhd.tools=get_live_price_data,get_fundamentals_data",
-        // What the model may read of a result is far less than what an interface loads
-        "agent.eodhd.max-result-chars=100",
-        "agent.dashboards.max-result-chars=1000" })
+        "agent.linkup.api-key=" })
 @AutoConfigureMockMvc
 class DashboardsTest {
 
-    private static final FakeEodhd eodhd = new FakeEodhd();
+    /** What the data tool was asked, in order; it fails for the port NOPE. */
+    static final List<String> asked = new CopyOnWriteArrayList<>();
 
-    @DynamicPropertySource
-    static void eodhdServer(DynamicPropertyRegistry registry) {
-        registry.add("agent.eodhd.base-url", eodhd::baseUrl);
-    }
+    @TestConfiguration
+    static class DataSourceConfig {
 
-    @AfterAll
-    static void stopServer() {
-        eodhd.close();
+        @Bean
+        @Primary
+        StubChatModel stubChatModel() {
+            return new StubChatModel();
+        }
+
+        @Bean
+        @Primary
+        DataTools tides() {
+            ToolCallback tool = new ToolCallback() {
+
+                @Override
+                public ToolDefinition getToolDefinition() {
+                    return ToolDefinition.builder()
+                            .name("get_tides")
+                            .description("The tides of a port.")
+                            .inputSchema("{\"type\":\"object\",\"properties\":{\"port\":{\"type\":\"string\"}}}")
+                            .build();
+                }
+
+                @Override
+                public String call(String toolInput) {
+                    asked.add(toolInput);
+                    if (toolInput.contains("NOPE")) {
+                        throw new IllegalStateException("Unknown port NOPE");
+                    }
+                    if (toolInput.contains("LONG")) {
+                        return "{\"history\":\"" + "x".repeat(2000) + "\"}";
+                    }
+                    return "[{\"type\":\"text\",\"text\":\"{\\\"port\\\":\\\"Brest\\\",\\\"height\\\":4.2}\"}]";
+                }
+            };
+            return new DataTools(List.of(tool), Duration.ofSeconds(30), 1000, Clock.systemUTC());
+        }
     }
 
     @Autowired
     MockMvc mockMvc;
 
+    @Autowired
+    ChatService chatService;
+
+    @Autowired
+    RunStore runs;
+
+    @Autowired
+    StubChatModel model;
+
     @BeforeEach
     void reset() {
-        eodhd.reset();
+        asked.clear();
+        model.reset();
+    }
+
+    @Test
+    void theModelIsToldWhichToolsAnInterfaceMayQuery() {
+        String runId = chatService.start(null, "Bonjour", null, null).runId();
+        runs.events(runId, 0).map(RunEvent::event).collectList().block(Duration.ofSeconds(10));
+
+        assertThat(model.prompts.getLast().getInstructions().stream()
+                .filter(message -> message.getMessageType() == MessageType.SYSTEM)
+                .map(Message::getText))
+                .singleElement().asString()
+                .contains("Data tools an interface can call by itself, with Query: get_tides.");
     }
 
     @Test
     void anInterfaceIsToldTheDataToolsAndNoOther() throws Exception {
         mockMvc.perform(get("/api/tools"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[0].name").value("get_live_price_data"))
-                .andExpect(jsonPath("$[0].description").value("Fake get_live_price_data."))
-                .andExpect(jsonPath("$[0].inputSchema.properties.ticker.type").value("string"))
-                .andExpect(jsonPath("$[1].name").value("get_fundamentals_data"));
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("get_tides"))
+                .andExpect(jsonPath("$[0].description").value("The tides of a port."))
+                .andExpect(jsonPath("$[0].inputSchema.properties.port.type").value("string"));
     }
 
     @Test
-    void anInterfaceCallsADataToolAndGetsItsJsonWhole() throws Exception {
-        // Longer than the model would be given: an interface cannot draw half a document
-        String name = "Apple Inc. ".repeat(20).strip();
-        eodhd.answers("{\"code\":\"AAPL.US\",\"close\":187.2,\"name\":\"" + name + "\"}");
-
-        mockMvc.perform(post("/api/tools/get_live_price_data").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"ticker\":\"AAPL.US\"}"))
+    void anInterfaceCallsADataToolAndGetsItsJson() throws Exception {
+        mockMvc.perform(post("/api/tools/get_tides").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"port\":\"Brest\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.code").value("AAPL.US"))
-                .andExpect(jsonPath("$.data.close").value(187.2))
-                .andExpect(jsonPath("$.data.name").value(name));
+                .andExpect(jsonPath("$.data.port").value("Brest"))
+                .andExpect(jsonPath("$.data.height").value(4.2));
 
-        assertThat(eodhd.toolCalls()).singleElement().satisfies(call -> {
-            assertThat(call.params().path("name").asString()).isEqualTo("get_live_price_data");
-            assertThat(call.params().path("arguments")).isEqualTo(
-                    JsonMapper.shared().readTree("{\"ticker\":\"AAPL.US\"}"));
-        });
+        assertThat(asked).containsExactly("{\"port\":\"Brest\"}");
     }
 
     @Test
-    void theSameQuestionAMomentLaterDoesNotReachTheServerAgain() throws Exception {
-        eodhd.answers("{\"close\":712.4}");
-
+    void theSameQuestionAMomentLaterIsNotAskedAgain() throws Exception {
         for (int panel = 0; panel < 3; panel++) {
-            mockMvc.perform(post("/api/tools/get_live_price_data").contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"ticker\":\"MC.PA\"}"))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data.close").value(712.4));
+            mockMvc.perform(post("/api/tools/get_tides").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"port\":\"Saint-Malo\"}"))
+                    .andExpect(status().isOk());
         }
 
-        assertThat(eodhd.toolCalls()).hasSize(1);
+        assertThat(asked).hasSize(1);
     }
 
     @Test
-    void aToolThatFailsIsABadGatewayThatSaysWhyWithoutTheKey() throws Exception {
-        eodhd.refuses("Forbidden for token " + FakeEodhd.API_KEY + ": upgrade your plan");
-
-        mockMvc.perform(post("/api/tools/get_fundamentals_data").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"ticker\":\"NOPE.US\"}"))
+    void aToolThatFailsIsABadGatewayThatSaysWhy() throws Exception {
+        mockMvc.perform(post("/api/tools/get_tides").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"port\":\"NOPE\"}"))
                 .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.error").value(containsString("upgrade your plan")))
-                .andExpect(content().string(not(containsString(FakeEodhd.API_KEY))));
+                .andExpect(jsonPath("$.error").value("Unknown port NOPE"));
     }
 
     @Test
     void anAnswerTooLongToLoadIsAFailureRatherThanHalfADocument() throws Exception {
-        eodhd.answers("{\"history\":\"" + "x".repeat(2000) + "\"}");
-
-        mockMvc.perform(post("/api/tools/get_fundamentals_data").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"ticker\":\"LONG.US\"}"))
+        mockMvc.perform(post("/api/tools/get_tides").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"port\":\"LONG\"}"))
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.error").value(containsString("Ask for less")));
     }
 
     @Test
     void aToolThatIsNotADataToolCannotBeCalled() throws Exception {
-        // The model's own tools, and those of the server the agent was not given
-        for (String tool : new String[] { "conversation_search", "get_mp_praams_report_equity_by_ticker", "nope" }) {
+        for (String tool : new String[] { "conversation_search", "linkup_search", "nope" }) {
             mockMvc.perform(post("/api/tools/" + tool).contentType(MediaType.APPLICATION_JSON).content("{}"))
                     .andExpect(status().isNotFound());
         }
-        assertThat(eodhd.toolCalls()).isEmpty();
+        assertThat(asked).isEmpty();
     }
 
     @Test
     void argumentsThatAreNotAnObjectAreRefused() throws Exception {
-        mockMvc.perform(post("/api/tools/get_live_price_data").contentType(MediaType.APPLICATION_JSON)
-                        .content("[\"AAPL.US\"]"))
+        mockMvc.perform(post("/api/tools/get_tides").contentType(MediaType.APPLICATION_JSON)
+                        .content("[\"Brest\"]"))
                 .andExpect(status().isBadRequest());
-        assertThat(eodhd.toolCalls()).isEmpty();
+        assertThat(asked).isEmpty();
     }
 
     @Test
     void aDashboardIsKeptListedOpenedAndForgotten() throws Exception {
-        String program = "root = Stack([price])\nprice = Query(\"get_live_price_data\", {ticker: \"AAPL.US\"}, {})";
+        String program = "root = Stack([tide])\ntide = Query(\"get_tides\", {port: \"Brest\"}, {})";
         String kept = mockMvc.perform(post("/api/dashboards").contentType(MediaType.APPLICATION_JSON)
-                        .content(JsonMapper.shared().writeValueAsString(
-                                java.util.Map.of("title", "Apple", "program", program))))
+                        .content(JsonMapper.shared().writeValueAsString(Map.of("title", "Marées", "program", program))))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.title").value("Apple"))
+                .andExpect(jsonPath("$.title").value("Marées"))
                 .andExpect(jsonPath("$.program").value(program))
                 .andExpect(jsonPath("$.createdAt").isString())
                 .andReturn().getResponse().getContentAsString();
@@ -161,7 +199,7 @@ class DashboardsTest {
         mockMvc.perform(get("/api/dashboards"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(id))
-                .andExpect(jsonPath("$[0].title").value("Apple"))
+                .andExpect(jsonPath("$[0].title").value("Marées"))
                 .andExpect(jsonPath("$[0].program").doesNotExist());
         mockMvc.perform(get("/api/dashboards/" + id))
                 .andExpect(status().isOk())
@@ -178,7 +216,7 @@ class DashboardsTest {
                         .content("{\"title\":\" \",\"program\":\"root = Stack([])\"}"))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(post("/api/dashboards").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"Apple\"}"))
+                        .content("{\"title\":\"Marées\"}"))
                 .andExpect(status().isBadRequest());
     }
 }

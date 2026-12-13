@@ -39,8 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = {
         "spring.ai.openai.api-key=test",
         "spring.datasource.url=jdbc:h2:mem:web-tools-test;DB_CLOSE_DELAY=-1",
-        "agent.linkup.api-key=" + FakeLinkup.API_KEY,
-        "agent.eodhd.api-key=" })
+        "agent.linkup.api-key=" + FakeLinkup.API_KEY })
 class WebToolsTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(10);

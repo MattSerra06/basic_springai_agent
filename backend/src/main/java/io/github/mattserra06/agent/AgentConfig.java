@@ -7,8 +7,6 @@ import java.util.List;
 import io.github.mattserra06.agent.chat.AgentTools;
 import io.github.mattserra06.agent.dashboard.DashboardProperties;
 import io.github.mattserra06.agent.dashboard.DataTools;
-import io.github.mattserra06.agent.eodhd.EodhdProperties;
-import io.github.mattserra06.agent.eodhd.EodhdTools;
 import io.github.mattserra06.agent.linkup.LinkupClient;
 import io.github.mattserra06.agent.linkup.LinkupProperties;
 import io.github.mattserra06.agent.linkup.LinkupResearchTools;
@@ -45,15 +43,11 @@ public class AgentConfig {
      */
     @Bean
     ChatClient agentChatClient(ChatClient.Builder builder, SessionService sessionService,
-                               AgentProperties properties, LinkupProperties linkup, EodhdProperties eodhd,
-                               EodhdTools marketData, OpenUiProperties openUi, DashboardProperties dashboards,
-                               DataTools dataTools) {
+                               AgentProperties properties, LinkupProperties linkup, OpenUiProperties openUi,
+                               DashboardProperties dashboards, DataTools dataTools) {
         String systemPrompt = properties.systemPrompt();
         if (linkup.hasApiKey()) {
             systemPrompt = systemPrompt.strip() + "\n" + linkup.instructions().strip();
-        }
-        if (marketData.on()) {
-            systemPrompt = systemPrompt.strip() + "\n" + eodhd.instructions().strip();
         }
         if (openUi.enabled()) {
             systemPrompt = systemPrompt.strip() + "\n\n" + openUi.instructions();
@@ -75,24 +69,14 @@ public class AgentConfig {
     }
 
     /**
-     * The market data tools: those of the EODHD MCP server, learnt from it when the
-     * application starts. Without an EODHD API key, or when the server cannot be reached
-     * then, there are none and the agent runs without them. The connection is closed
-     * with the application.
-     */
-    @Bean
-    EodhdTools marketData(EodhdProperties eodhd) {
-        return EodhdTools.connect(eodhd);
-    }
-
-    /**
      * The tools an interface drawn in the browser may call by itself, to load and reload
-     * its figures: the market data ones. A dashboard is bound to them.
+     * its figures; a dashboard is bound to them. None for now: no data source is plugged
+     * in. To add one, give its read-only tools here, and to the model in
+     * {@link #agentTools} under the same names.
      */
     @Bean
-    DataTools dataTools(EodhdTools marketData, DashboardProperties dashboards) {
-        return new DataTools(marketData.forInterfaces(dashboards.maxResultChars()), dashboards.cache(),
-                Clock.systemUTC());
+    DataTools dataTools(DashboardProperties dashboards) {
+        return new DataTools(List.of(), dashboards.cache(), dashboards.maxResultChars(), Clock.systemUTC());
     }
 
     /**
@@ -100,10 +84,9 @@ public class AgentConfig {
      * the model itself, so that it hears what every call is for (see {@link AgentTools}).
      */
     @Bean
-    AgentTools agentTools(SessionService sessionService, LinkupProperties linkup, EodhdTools marketData) {
+    AgentTools agentTools(SessionService sessionService, LinkupProperties linkup) {
         List<Object> tools = new ArrayList<>();
         tools.add(SessionRecallTools.builder(sessionService).build());
-        tools.addAll(marketData.callbacks());
         if (linkup.hasApiKey()) {
             LinkupClient client = new LinkupClient(linkup);
             tools.add(new LinkupTools(client, linkup, Clock.systemDefaultZone()));

@@ -29,48 +29,46 @@ class DataToolsTest {
     void tellsAnInterfaceTheToolsItMayCall() {
         DataTools tools = tools(input -> "{}");
 
-        assertThat(tools.names()).containsExactly("get_live_price_data");
+        assertThat(tools.names()).containsExactly("get_tides");
         assertThat(tools.specs()).singleElement().satisfies(spec -> {
-            assertThat(spec.name()).isEqualTo("get_live_price_data");
-            assertThat(spec.description()).isEqualTo("A quote.");
-            assertThat(spec.inputSchema().path("properties").propertyNames()).containsExactly("ticker");
+            assertThat(spec.name()).isEqualTo("get_tides");
+            assertThat(spec.description()).isEqualTo("The tides of a port.");
+            assertThat(spec.inputSchema().path("properties").propertyNames()).containsExactly("port");
         });
     }
 
     @Test
     void givesTheJsonOfAnMcpToolRatherThanItsEnvelope() {
         DataTools tools = tools(input -> """
-                [{"type":"text","text":"{\\"code\\":\\"AAPL.US\\",\\"close\\":187.2}"}]""");
+                [{"type":"text","text":"{\\"port\\":\\"Brest\\",\\"height\\":4.2}"}]""");
 
-        JsonNode data = tools.call("get_live_price_data", json("{\"ticker\":\"AAPL.US\"}"));
+        JsonNode data = tools.call("get_tides", json("{\"port\":\"Brest\"}"));
 
-        assertThat(data).isEqualTo(json("{\"code\":\"AAPL.US\",\"close\":187.2}"));
-        assertThat(asked).containsExactly("{\"ticker\":\"AAPL.US\"}");
+        assertThat(data).isEqualTo(json("{\"port\":\"Brest\",\"height\":4.2}"));
+        assertThat(asked).containsExactly("{\"port\":\"Brest\"}");
     }
 
     @Test
     void givesSeveralContentsAsAListAndATextThatIsNotJsonAsAString() {
         DataTools tools = tools(input -> input.contains("MANY") ? """
-                [{"type":"text","text":"[1,2]"},{"type":"text","text":"closed today"}]""" : "No quote yet");
+                [{"type":"text","text":"[1,2]"},{"type":"text","text":"closed today"}]""" : "No tide yet");
 
-        assertThat(tools.call("get_live_price_data", json("{\"ticker\":\"MANY\"}")))
-                .isEqualTo(json("[[1,2],\"closed today\"]"));
-        assertThat(tools.call("get_live_price_data", json("{\"ticker\":\"NONE\"}")).asString())
-                .isEqualTo("No quote yet");
+        assertThat(tools.call("get_tides", json("{\"port\":\"MANY\"}"))).isEqualTo(json("[[1,2],\"closed today\"]"));
+        assertThat(tools.call("get_tides", json("{\"port\":\"NONE\"}")).asString()).isEqualTo("No tide yet");
     }
 
     @Test
     void givesAgainTheAnswerOfAMomentAgoThenAsksAnew() {
         DataTools tools = tools(input -> "{\"asked\":" + asked.size() + "}");
-        JsonNode apple = json("{\"ticker\":\"AAPL.US\"}");
+        JsonNode brest = json("{\"port\":\"Brest\"}");
 
-        JsonNode first = tools.call("get_live_price_data", apple);
+        JsonNode first = tools.call("get_tides", brest);
         now.passes(Duration.ofSeconds(29));
-        JsonNode again = tools.call("get_live_price_data", apple);
+        JsonNode again = tools.call("get_tides", brest);
         // Another question is another answer
-        JsonNode other = tools.call("get_live_price_data", json("{\"ticker\":\"MC.PA\"}"));
+        JsonNode other = tools.call("get_tides", json("{\"port\":\"Saint-Malo\"}"));
         now.passes(Duration.ofSeconds(2));
-        JsonNode later = tools.call("get_live_price_data", apple);
+        JsonNode later = tools.call("get_tides", brest);
 
         assertThat(again).isEqualTo(first).isEqualTo(json("{\"asked\":1}"));
         assertThat(other).isEqualTo(json("{\"asked\":2}"));
@@ -78,13 +76,26 @@ class DataToolsTest {
     }
 
     @Test
-    void aFailureIsToldAndNotKept() {
-        DataTools tools = tools(input -> (asked.size() == 1) ? "EODHD error: no credits left" : "{\"close\":1}");
-        JsonNode apple = json("{\"ticker\":\"AAPL.US\"}");
+    void aToolThatThrowsFailsWithItsMessageAndIsNotKept() {
+        DataTools tools = tools(input -> {
+            if (asked.size() == 1) {
+                throw new IllegalStateException("no credits left");
+            }
+            return "{\"height\":1}";
+        });
+        JsonNode brest = json("{\"port\":\"Brest\"}");
 
-        assertThatThrownBy(() -> tools.call("get_live_price_data", apple))
+        assertThatThrownBy(() -> tools.call("get_tides", brest))
                 .isInstanceOf(DataTools.ToolFailedException.class).hasMessage("no credits left");
-        assertThat(tools.call("get_live_price_data", apple)).isEqualTo(json("{\"close\":1}"));
+        assertThat(tools.call("get_tides", brest)).isEqualTo(json("{\"height\":1}"));
+    }
+
+    @Test
+    void anAnswerTooLongToLoadIsAFailureRatherThanHalfADocument() {
+        DataTools tools = tools(input -> "{\"history\":\"" + "x".repeat(2000) + "\"}");
+
+        assertThatThrownBy(() -> tools.call("get_tides", json("{\"port\":\"Brest\"}")))
+                .isInstanceOf(DataTools.ToolFailedException.class).hasMessageContaining("Ask for less");
     }
 
     @Test
@@ -101,9 +112,9 @@ class DataToolsTest {
             @Override
             public ToolDefinition getToolDefinition() {
                 return ToolDefinition.builder()
-                        .name("get_live_price_data")
-                        .description("A quote.")
-                        .inputSchema("{\"type\":\"object\",\"properties\":{\"ticker\":{\"type\":\"string\"}}}")
+                        .name("get_tides")
+                        .description("The tides of a port.")
+                        .inputSchema("{\"type\":\"object\",\"properties\":{\"port\":{\"type\":\"string\"}}}")
                         .build();
             }
 
@@ -113,7 +124,7 @@ class DataToolsTest {
                 return answer.apply(toolInput);
             }
         };
-        return new DataTools(List.of(tool), Duration.ofSeconds(30), now);
+        return new DataTools(List.of(tool), Duration.ofSeconds(30), 1000, now);
     }
 
     private static JsonNode json(String text) {

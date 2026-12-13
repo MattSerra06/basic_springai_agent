@@ -2,7 +2,7 @@ import { InjectionToken } from '@angular/core';
 
 /**
  * The data tools an interface may call by itself, from the browser: those the backend
- * offers under /api/tools (market data, today). A `Query` in a reply names one of them;
+ * offers under /api/tools (none today: no data source is plugged in). A `Query` in a reply names one of them;
  * the agent's other tools, web search among them, are not reachable from here.
  */
 export interface DataTools {

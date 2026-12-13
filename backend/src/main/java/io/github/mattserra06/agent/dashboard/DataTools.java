@@ -11,7 +11,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 
-import io.github.mattserra06.agent.eodhd.EodhdTools;
 import org.springframework.ai.tool.ToolCallback;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -21,9 +20,8 @@ import tools.jackson.databind.node.JsonNodeFactory;
 
 /**
  * The tools an interface may call by itself: a dashboard drawn in the browser loads and
- * reloads its figures through them, without the model. Only tools that read data are
- * here, the market data ones; those that cost per call or act on the conversation are
- * the model's alone.
+ * reloads its figures through them, without the model. Only tools that read data belong
+ * here; those that cost per call or act on the conversation are the model's alone.
  * <p>
  * An answer is kept for a short while and given again to the same question, so that
  * several panels asking the same thing, or a dashboard that refreshes too eagerly, do not
@@ -54,15 +52,19 @@ public final class DataTools {
     private final Map<String, ToolCallback> tools = new LinkedHashMap<>();
     private final Map<String, Kept> answers = new ConcurrentHashMap<>();
     private final Duration keptFor;
+    private final int maxResultChars;
     private final Clock clock;
 
     /**
-     * @param tools the tools interfaces may call
+     * @param tools the tools interfaces may call; they fail by throwing
      * @param keptFor how long an answer is given again to the same question
+     * @param maxResultChars the longest answer an interface may load; a longer one is a
+     * failure
      */
-    public DataTools(List<ToolCallback> tools, Duration keptFor, Clock clock) {
+    public DataTools(List<ToolCallback> tools, Duration keptFor, int maxResultChars, Clock clock) {
         tools.forEach(tool -> this.tools.put(tool.getToolDefinition().name(), tool));
         this.keptFor = keptFor;
+        this.maxResultChars = maxResultChars;
         this.clock = clock;
     }
 
@@ -107,9 +109,11 @@ public final class DataTools {
             }
         }
         try {
-            String result = tool.call(arguments.toString());
-            if (result != null && result.startsWith(EodhdTools.FAILURE)) {
-                throw new ToolFailedException(result.substring(EodhdTools.FAILURE.length()));
+            String result = run(tool, arguments);
+            if (result != null && result.length() > maxResultChars) {
+                // Half a JSON document cannot be drawn: an interface gets it whole or not at all
+                throw new ToolFailedException("the result has " + result.length() + " characters, more than the "
+                        + maxResultChars + " an interface may load. Ask for less: a shorter period, fewer fields.");
             }
             JsonNode data = data(result);
             mine.complete(data);
@@ -120,6 +124,23 @@ public final class DataTools {
             answers.remove(question, kept);
             mine.completeExceptionally(failed);
             throw failed;
+        }
+    }
+
+    /**
+     * Calls a tool. A tool fails by throwing; what it says then is meant to be read, by
+     * the model as by the user of a dashboard, so it must say nothing secret.
+     */
+    private static String run(ToolCallback tool, JsonNode arguments) {
+        try {
+            return tool.call(arguments.toString());
+        }
+        catch (ToolFailedException failed) {
+            throw failed;
+        }
+        catch (RuntimeException failed) {
+            throw new ToolFailedException((failed.getMessage() != null) ? failed.getMessage()
+                    : failed.getClass().getSimpleName());
         }
     }
 

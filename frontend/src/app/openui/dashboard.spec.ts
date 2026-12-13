@@ -200,10 +200,10 @@ describe('a reply that reads data by itself', () => {
 
   it('says so when a source does not answer, and keeps the page drawn', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    failure = 'clé EODHD refusée';
+    failure = 'clé refusée';
     await draw();
 
-    expect(text('.gui-data-status')[0]).toContain("Une source n'a pas répondu : clé EODHD refusée");
+    expect(text('.gui-data-status')[0]).toContain("Une source n'a pas répondu : clé refusée");
     // The defaults of the queries stand in for the data
     expect(text('.gui-panel-title')).toEqual(['Cours de AAA']);
     expect(text('.gui-metric-value')[0]).toBe('0');
