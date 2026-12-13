@@ -22,6 +22,27 @@ spring:
         jdbc:
           # Creates the AI_SESSION* tables on startup if they are missing.
           initialize-schema: always
+    # MCP servers whose tools the model gets, as they name and describe them (see
+    # agent.mcp). Add a server here: a name and its address. Their tools are also
+    # those an interface may call by itself (dashboards), so only add servers that
+    # are read-only and free.
+    mcp:
+      client:
+        type: SYNC
+        # Connected on the first use rather than when the client is made, so that a
+        # server that cannot be reached does not stop the app from starting: the agent
+        # then runs without its tools (the startup log says so).
+        initialized: false
+        # One request to a server, a tool call included.
+        request-timeout: 60s
+        streamable-http:
+          connections:
+            # French open data (https://github.com/datagouv/datagouv-mcp): public,
+            # read-only, no key. Datasets, their files, the rows of a table, the
+            # third-party APIs the platform lists, visit metrics.
+            datagouv:
+              url: https://mcp.data.gouv.fr
+              endpoint: /mcp
   datasource:
     # Conversations are kept in a local H2 file, relative to the working directory.
     url: jdbc:h2:file:./data/agent
@@ -77,9 +98,9 @@ agent:
     # Generated from the frontend's catalogue: `npm run openui:prompt` in frontend/.
     prompt: classpath:openui/system-prompt.txt
   # Dashboards: an interface the agent wrote, kept by the user, that loads its figures
-  # by itself through the data tools each time it is drawn. No data source is plugged
-  # in for now (see AgentConfig#dataTools): until one is, the model is not told about
-  # Query and writes none. They are kept in memory: gone when the application stops.
+  # by itself through the data tools (the data.gouv.fr ones) each time it is drawn.
+  # Without data tools the model is not told about Query and writes none. They are
+  # kept in memory: gone when the application stops.
   dashboards:
     # How long the answer of a data tool is given again to an interface that asks the
     # same thing: several panels on one figure, a refresh every few seconds.
@@ -97,6 +118,22 @@ agent:
       fields you saw in its result: never guess the shape of an answer. Use a
       Query only for data that is worth reloading; what you already know goes in
       the interface as it is.
+  # How the agent uses the tools of the MCP servers of spring.ai.mcp.client.
+  mcp:
+    # Most text one tool result carries to the model, in characters: the rows of a
+    # table are cut there.
+    max-result-chars: 40000
+    # Added to the system prompt when the servers gave tools.
+    instructions: >
+      You have the tools of data.gouv.fr, the French national open data platform:
+      search datasets and the organisations that publish them, list the files
+      (resources) of a dataset, query the rows of a CSV or Excel file, find the
+      third-party APIs the platform lists, and read visit metrics. Use them for
+      public French data (population, elections, housing, transport, health,
+      companies, budgets...) rather than answering from memory or searching the
+      web. Find the dataset first, then its resources, then preview a few rows
+      before asking for more. Say which dataset and which date the figures come
+      from, with the link to its page.
   # Web tools, backed by the Linkup API (https://docs.linkup.so).
   linkup:
     # Never commit a key: export LINKUP_API_KEY before starting the app. Without

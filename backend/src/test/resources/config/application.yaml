@@ -1,0 +1,8 @@
+# Read on top of src/main/resources/application.yaml by every test: no test reaches a
+# real MCP server on the internet. A test that needs MCP tools turns the client back on
+# and points it at a local fake (FakeDataGouv).
+spring:
+  ai:
+    mcp:
+      client:
+        enabled: false

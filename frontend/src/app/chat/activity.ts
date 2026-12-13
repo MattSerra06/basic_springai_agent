@@ -250,6 +250,17 @@ const TOOL_LABELS: Record<string, string> = {
   linkup_credit_balance: 'Solde Linkup',
   linkup_research_start: 'Recherche approfondie',
   linkup_research_result: 'Recherche approfondie',
+  // Open data (data.gouv.fr MCP server)
+  search_datasets: 'Recherche de jeux de données',
+  search_organizations: 'Recherche d’organisations',
+  get_dataset_info: 'Fiche du jeu de données',
+  list_dataset_resources: 'Fichiers du jeu de données',
+  get_resource_info: 'Fiche du fichier',
+  query_resource_data: 'Lecture des données',
+  search_dataservices: 'Recherche d’API',
+  get_dataservice_info: 'Fiche de l’API',
+  get_dataservice_openapi_spec: 'Spécification de l’API',
+  get_metrics: 'Statistiques de visite',
 };
 
 export function toolLabel(name: string): string {

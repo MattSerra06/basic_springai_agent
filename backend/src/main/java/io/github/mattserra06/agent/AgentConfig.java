@@ -11,14 +11,18 @@ import io.github.mattserra06.agent.linkup.LinkupClient;
 import io.github.mattserra06.agent.linkup.LinkupProperties;
 import io.github.mattserra06.agent.linkup.LinkupResearchTools;
 import io.github.mattserra06.agent.linkup.LinkupTools;
+import io.github.mattserra06.agent.mcp.McpProperties;
+import io.github.mattserra06.agent.mcp.McpTools;
 import io.github.mattserra06.agent.openui.OpenUiProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.mcp.SyncMcpToolCallbackProvider;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.advisor.SessionAdvisors;
 import org.springframework.ai.session.tool.SessionRecallTools;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -35,7 +39,8 @@ public class AgentConfig {
      * {@link io.github.mattserra06.agent.session.SessionCompactor}.
      * <p>
      * With a Linkup API key the model also gets the web tools, and the system prompt
-     * says so; without one the agent simply runs without them.
+     * says so; without one the agent simply runs without them. The same goes for the
+     * data.gouv.fr tools, when their server could be reached at startup.
      * <p>
      * With the generated interface on, the system prompt ends with the OpenUI prompt:
      * the model then writes its replies as component calls, which the frontend draws.
@@ -44,10 +49,14 @@ public class AgentConfig {
     @Bean
     ChatClient agentChatClient(ChatClient.Builder builder, SessionService sessionService,
                                AgentProperties properties, LinkupProperties linkup, OpenUiProperties openUi,
-                               DashboardProperties dashboards, DataTools dataTools) {
+                               DashboardProperties dashboards, DataTools dataTools,
+                               McpProperties mcp, McpTools mcpTools) {
         String systemPrompt = properties.systemPrompt();
         if (linkup.hasApiKey()) {
             systemPrompt = systemPrompt.strip() + "\n" + linkup.instructions().strip();
+        }
+        if (mcpTools.on()) {
+            systemPrompt = systemPrompt.strip() + "\n" + mcp.instructions().strip();
         }
         if (openUi.enabled()) {
             systemPrompt = systemPrompt.strip() + "\n\n" + openUi.instructions();
@@ -69,14 +78,24 @@ public class AgentConfig {
     }
 
     /**
-     * The tools an interface drawn in the browser may call by itself, to load and reload
-     * its figures; a dashboard is bound to them. None for now: no data source is plugged
-     * in. To add one, give its read-only tools here, and to the model in
-     * {@link #agentTools} under the same names.
+     * The tools of the MCP servers listed under {@code spring.ai.mcp.client} in
+     * application.yaml (data.gouv.fr), learnt once at startup; none when the client is
+     * turned off or a server cannot be reached.
      */
     @Bean
-    DataTools dataTools(DashboardProperties dashboards) {
-        return new DataTools(List.of(), dashboards.cache(), dashboards.maxResultChars(), Clock.systemUTC());
+    McpTools mcpTools(ObjectProvider<SyncMcpToolCallbackProvider> mcpToolCallbacks, McpProperties properties) {
+        return McpTools.of(mcpToolCallbacks.getIfAvailable(), properties.maxResultChars());
+    }
+
+    /**
+     * The tools an interface drawn in the browser may call by itself, to load and reload
+     * its data; a dashboard is bound to them. They are the MCP ones (data.gouv.fr):
+     * read-only and free. Only add here tools that are both.
+     */
+    @Bean
+    DataTools dataTools(DashboardProperties dashboards, McpTools mcp) {
+        return new DataTools(mcp.forInterfaces(), dashboards.cache(), dashboards.maxResultChars(),
+                Clock.systemUTC());
     }
 
     /**
@@ -84,9 +103,10 @@ public class AgentConfig {
      * the model itself, so that it hears what every call is for (see {@link AgentTools}).
      */
     @Bean
-    AgentTools agentTools(SessionService sessionService, LinkupProperties linkup) {
+    AgentTools agentTools(SessionService sessionService, LinkupProperties linkup, McpTools mcp) {
         List<Object> tools = new ArrayList<>();
         tools.add(SessionRecallTools.builder(sessionService).build());
+        tools.addAll(mcp.forModel());
         if (linkup.hasApiKey()) {
             LinkupClient client = new LinkupClient(linkup);
             tools.add(new LinkupTools(client, linkup, Clock.systemDefaultZone()));

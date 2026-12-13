@@ -29,6 +29,10 @@ Monorepo d'un agent conversationnel en streaming :
 - **Recherche web** (optionnelle, [Linkup](https://docs.linkup.so)) : avec une clé
   `LINKUP_API_KEY`, le modèle peut chercher sur le web, lire une page et lancer une
   recherche approfondie. Voir « Outils web ».
+- **Données publiques françaises** (serveur MCP de [data.gouv.fr](https://github.com/datagouv/datagouv-mcp),
+  public, sans clé) : le modèle cherche des jeux de données, lit leurs fichiers et les
+  lignes d'un tableau, et les tableaux de bord peuvent recharger ces données. Voir
+  « Serveurs MCP ».
 - **Réponses en interface** ([OpenUI](https://github.com/thesysdev/openui), partie open
   source uniquement) : le modèle écrit ses réponses en OpenUI Lang et le chat les dessine
   au fil du streaming : tableaux, graphiques, cartes, liens et sources citées, formulaires,
@@ -114,6 +118,10 @@ Tout est dans `backend/src/main/resources/application.yaml` :
 | `agent.dashboards.cache` | Durée pendant laquelle la réponse d'un outil de données est resservie à une interface qui repose la même question |
 | `agent.dashboards.max-result-chars` | Plus longue réponse d'outil qu'une interface peut charger ; au-delà c'est une erreur, pas un document coupé |
 | `agent.dashboards.instructions` | Paragraphe ajouté au prompt système quand des outils de données existent ; `{tools}` y devient leurs noms |
+| `spring.ai.mcp.client.streamable-http.connections` | Serveurs MCP dont le modèle reçoit les outils (`datagouv` : `https://mcp.data.gouv.fr`, `/mcp`), voir « Serveurs MCP » |
+| `spring.ai.mcp.client.request-timeout` | Délai d'une requête à un serveur MCP, appel d'outil compris |
+| `agent.mcp.max-result-chars` | Taille maximale du texte qu'un résultat d'outil MCP renvoie au modèle ; au-delà il est coupé |
+| `agent.mcp.instructions` | Paragraphe ajouté au prompt système quand les serveurs MCP ont donné des outils |
 | `agent.openui.enabled` | `true` : le modèle écrit ses réponses en OpenUI Lang, que le frontend dessine ; `false` : réponses en texte brut |
 | `agent.openui.prompt` | Le prompt qui enseigne au modèle le langage et le catalogue, généré depuis le frontend (`npm run openui:prompt`) |
 
@@ -288,13 +296,44 @@ outils permettent, avec des limites de temps, d'instructions et d'appels par pro
 Sur un JDK standard, sans la bibliothèque d'isolation de GraalJS, la mémoire d'un
 programme n'est pas limitée (le log de démarrage du premier run le signale).
 
+## Serveurs MCP
+
+Les serveurs MCP se déclarent dans `application.yaml`, sous `spring.ai.mcp.client`
+(client MCP de Spring AI, Streamable HTTP) : un nom et une adresse suffisent. Le modèle
+reçoit leurs outils tels que les serveurs les nomment et les décrivent, et
+`agent.mcp.instructions` lui dit à quoi ils servent.
+
+```yaml
+spring.ai.mcp.client.streamable-http.connections:
+  datagouv:
+    url: https://mcp.data.gouv.fr
+    endpoint: /mcp
+```
+
+Un seul serveur est branché : celui de data.gouv.fr, public, en lecture seule et sans
+clé. Ses outils servent à chercher des jeux de données et des organisations, lister les
+fichiers d'un jeu de données, lire les lignes d'un CSV ou d'un Excel, trouver les API
+qu'il référence et lire ses statistiques de visite.
+
+- **Au démarrage** : les outils sont demandés une fois aux serveurs. Un serveur
+  injoignable ne bloque pas le démarrage (`initialized: false`) : l'agent tourne sans
+  ses outils, et le log le dit (`MCP tools are on` / `off`).
+- **Une erreur d'un appel** (identifiant inconnu, fichier trop gros) revient au modèle
+  comme résultat d'outil, dans les mots du serveur : le run continue.
+- **Un résultat très long** est coupé pour le modèle à `agent.mcp.max-result-chars`,
+  avec le conseil de demander moins.
+- **Tableaux de bord** : ces outils sont aussi ceux qu'une interface peut appeler toute
+  seule (voir ci-dessous). Ne déclarer donc que des serveurs en lecture seule et gratuits.
+- **Tests** : `src/test/resources/config/application.yaml` coupe le client MCP, pour
+  qu'aucun test ne sorte sur Internet ; `OpenDataToolsTest` le rallume sur un faux
+  serveur local.
+
 ## Outils de données pour les interfaces
 
 Une interface dessinée dans le navigateur peut appeler certains outils sans repasser par
-le modèle : c'est ce qui permet un tableau de bord qui recharge ses chiffres. **Aucune
-source de données n'est branchée pour l'instant** : la liste est vide, le modèle n'entend
-pas parler de `Query` et n'en écrit pas. Pour en brancher une, donner ses outils en
-lecture seule au bean `dataTools` d'`AgentConfig`, et au modèle sous les mêmes noms.
+le modèle : c'est ce qui permet un tableau de bord qui recharge ses chiffres. Ce sont
+les outils des serveurs MCP (data.gouv.fr). Sans eux, la liste est vide, le modèle
+n'entend pas parler de `Query` et n'en écrit pas.
 
 - `GET /api/tools` les liste ; `POST /api/tools/{nom}` en exécute un avec le corps JSON
   comme arguments et répond `{"data": …}`, le JSON de l'outil lui-même.
@@ -365,7 +404,7 @@ l'utilise.
 | `GET /api/sessions/{id}` | Messages d'une conversation, et `activeRunId` si une réponse est en cours |
 | `POST /api/sessions/{id}/interrupt` | Arrête la réponse en cours |
 | `DELETE /api/sessions/{id}` | Supprime une conversation |
-| `GET /api/tools` | Outils de données qu'une interface peut appeler : `[{"name", "description", "inputSchema"}]` ; vide tant qu'aucune source n'est branchée |
+| `GET /api/tools` | Outils de données qu'une interface peut appeler : `[{"name", "description", "inputSchema"}]` ; ceux des serveurs MCP, vide sans eux |
 | `POST /api/tools/{nom}` | Exécute un outil de données ; le corps JSON est ses arguments. `200 {"data": …}`, `404` pour un outil inconnu ou réservé au modèle, `400` si les arguments ne sont pas un objet, `502 {"error"}` si l'outil a échoué |
 | `POST /api/dashboards` | Garde un tableau de bord `{"title", "program"}` (son programme OpenUI Lang) ; répond `201` avec `{"id", "title", "program", "createdAt"}` |
 | `GET /api/dashboards` | Tableaux de bord gardés, le plus récent d'abord, sans leur programme |
